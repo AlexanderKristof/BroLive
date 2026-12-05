@@ -201,7 +201,6 @@ async function refreshAppList() {
 function updateAppAudioUi() {
   const on = $('#audioSource').value === 'app';
   $('#appAudioRow').classList.toggle('hidden', !on);
-  $('#audioHint').classList.toggle('hidden', on);
   if (on) {
     $('#appAudioStatus').textContent = 'Kapcsolódás a BroLive Audio-hoz…';
     refreshAppList();
@@ -273,8 +272,108 @@ function stopAppAudio() {
   appAudio.node = null;
 }
 
-if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) loadAudioDevices(false).then(updateAppAudioUi);
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) loadAudioDevices(false).then(() => { updateAppAudioUi(); updateDescs(); });
 else updateAppAudioUi();
+
+// ---------- SEGÍTSÉG: magyarázat minden beállításhoz + gyors beállítások ----------
+const DESCS = {
+  resolution: {
+    native: 'A monitorod teljes felbontása, a legélesebb kép. Ajánlott.',
+    2160: '4K. Csak akkor, ha a monitorod is 4K, és bőven van feltöltésed (25+ Mbps).',
+    1440: 'Jó középút: éles, de kevesebb sávszélesség kell, mint natív 4K-hoz.',
+    1080: 'Full HD. Filmhez tökéletes, gyengébb nethez is jó.',
+    720: 'Kis kép, de gyenge feltöltéssel vagy sok nézővel is elmegy.',
+  },
+  fps: {
+    30: 'Filmhez, böngészéshez elég. Feleannyi adat, mint a 60.',
+    60: 'Sima mozgás, játékhoz ajánlott.',
+    120: 'Nagyon sima, de dupla adat kell hozzá. Csak ha a nézőknek is 120 Hz-es monitoruk van.',
+    144: 'Versenyjátékokhoz. Sok feltöltés és erős videókártya kell.',
+  },
+  bitrate: {
+    4: 'Kevés: gyenge nethez. Mozgásnál kockás lehet a kép.',
+    8: 'Film, böngészés, vagy 720p/1080p játék gyengébb nettel.',
+    15: 'Jó alapérték 1080p–1440p 60 fps játékhoz.',
+    25: 'Szép 1440p / 4K kép. Erős feltöltés kell.',
+    40: 'Nagyon szép kép, főleg 4K-hoz. Csak gyors nettel (100+ Mbps feltöltés).',
+    80: 'Szinte veszteségmentes. Csak helyi hálózaton vagy optikai nettel.',
+  },
+  hint: {
+    motion: 'Ha kevés a sávszélesség, a felbontás csökken, de az FPS marad. Játékhoz, filmhez.',
+    detail: 'Ha kevés a sávszélesség, az FPS csökken, de a szöveg éles marad. Kódhoz, dokumentumhoz.',
+  },
+  codec: {
+    H264: 'A videókártya kódolja, a processzor szabad marad, az FPS nem esik le játék közben.',
+    AV1: 'Ugyanakkora bitrátán szebb kép, de csak RTX 40+, RX 7000+ vagy Intel Arc kártyán gyors.',
+    VP9: 'Jó minőség, de sok gépen processzorral megy: játék mellett leeshet az FPS.',
+    VP8: 'Régi, processzoros. Csak akkor, ha a többi nem működik.',
+  },
+  audioSource: {
+    app: 'Csak a kiválasztott program (pl. a játék) hangja. A hangcsevegő, a Spotify és az értesítések NEM mennek át.',
+    system: 'Teljes képernyőnél minden hang, amit hallasz (a hangcsevegő is!). Lap megosztásnál csak a lap hangja.',
+    none: 'A nézők nem kapnak hangot.',
+    list: 'Egy felvevő eszköz, pl. VB-Cable.',
+    _device: 'Ennek a felvevő eszköznek a hangja megy át (VB-Cable, mikrofon stb.).',
+  },
+};
+function updateDescs() {
+  document.querySelectorAll('.desc[data-for]').forEach((el) => {
+    const id = el.dataset.for;
+    const val = $('#' + id).value;
+    const map = DESCS[id] || {};
+    el.textContent = map[val] || map._device || '';
+  });
+  const br = +$('#bitrate').value;
+  $('#uploadHint').textContent =
+    `Minden néző közvetlenül a te gépedhez csatlakozik, ezért a feltöltésed kell: ${br} Mbps × nézők száma ` +
+    `(pl. 3 haver = ${br * 3} Mbps, 5 haver = ${br * 5} Mbps).`;
+}
+for (const id of ['resolution', 'fps', 'bitrate', 'hint', 'codec', 'audioSource']) {
+  $('#' + id).addEventListener('change', () => {
+    updateDescs();
+    document.querySelectorAll('.presets button').forEach((b) => b.classList.remove('active'));
+  });
+}
+
+const PRESETS = {
+  game: {
+    values: { resolution: 'native', fps: '60', bitrate: '15', hint: 'motion', codec: 'H264', audioSource: 'app' },
+    tip: '<b>Játék beállítva.</b> A hangnál válaszd ki a játékot a listából (a BroLiveAudio.exe-nek futnia kell). ' +
+      'A <b>Stream indítása</b> után a felugró ablakban az <b>Ablak</b> fülön válaszd a játékot. ' +
+      'Ha fekete a kép, állítsd a játékot <b>keret nélküli ablakos (borderless)</b> módra, vagy válaszd a <b>Teljes képernyő</b> fület.',
+  },
+  movie: {
+    values: { resolution: '1080', fps: '30', bitrate: '8', hint: 'motion', codec: 'H264', audioSource: 'system' },
+    tip: '<b>Film beállítva.</b> Ha böngészőben nézed (YouTube stb.): a felugró ablakban a <b>Lap</b> fül → a videó lapja, és pipáld be ' +
+      'a <b>lap hangjának megosztását</b>. Ha programban nézed (VLC): Hang → <b>🎮 Csak egy program hangja</b> → a lejátszó, és az <b>Ablak</b> fül. ' +
+      '⚠ Netflix/Disney+/HBO Max másolásvédelem miatt fekete képet ad.',
+  },
+  browser: {
+    values: { resolution: 'native', fps: '30', bitrate: '8', hint: 'detail', codec: 'H264', audioSource: 'none' },
+    tip: '<b>Böngésző / munka beállítva.</b> A felugró ablakban weboldalhoz a <b>Lap</b> fül, programhoz (VS Code, Excel…) az <b>Ablak</b> fül. ' +
+      'A szöveg éles marad. Ha hang is kell, állítsd a Hangot <b>Rendszerhang / böngészőlap hangja</b>-ra.',
+  },
+  desktop: {
+    values: { resolution: 'native', fps: '60', bitrate: '15', hint: 'motion', codec: 'H264', audioSource: 'system' },
+    tip: '<b>Asztal beállítva.</b> A felugró ablakban a <b>Teljes képernyő</b> fül → a monitor, és pipáld be a <b>rendszerhang megosztását</b>. ' +
+      '⚠ Minden látszik és hallatszik, ami a gépeden van (értesítések, hangcsevegő is).',
+  },
+};
+document.querySelectorAll('.presets button').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    const p = PRESETS[btn.dataset.preset];
+    for (const [id, v] of Object.entries(p.values)) $('#' + id).value = v;
+    localStorage.setItem('hl-audio', p.values.audioSource);
+    localStorage.setItem('hl-preset', btn.dataset.preset);
+    document.querySelectorAll('.presets button').forEach((b) => b.classList.toggle('active', b === btn));
+    const tip = $('#presetTip');
+    tip.innerHTML = p.tip;
+    tip.classList.remove('hidden');
+    updateDescs();
+    updateAppAudioUi();
+  });
+});
+updateDescs();
 
 // ---------- STREAMER ----------
 const host = {

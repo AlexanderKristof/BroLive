@@ -20,6 +20,16 @@
       <div class="card">
         <h3>🎥 Live-olok</h3>
         <label>Neved <input id="hostName" maxlength="24" placeholder="pl. Sanyi"></label>
+        <div class="presetBox">
+          <span class="presetTitle">Mit streamelsz? Egy kattintás, és beállítja a legjobb értékeket:</span>
+          <div class="presets">
+            <button type="button" data-preset="game">🎮 Játék</button>
+            <button type="button" data-preset="movie">🎬 Film / videó</button>
+            <button type="button" data-preset="browser">🌐 Böngésző / munka</button>
+            <button type="button" data-preset="desktop">💻 Asztal / egyéb</button>
+          </div>
+          <div id="presetTip" class="presetTip hidden"></div>
+        </div>
         <div class="grid">
           <label>Felbontás
             <select id="resolution">
@@ -29,6 +39,7 @@
               <option value="1080">1080p</option>
               <option value="720">720p</option>
             </select>
+            <small class="desc" data-for="resolution"></small>
           </label>
           <label>FPS
             <select id="fps">
@@ -37,6 +48,7 @@
               <option>120</option>
               <option>144</option>
             </select>
+            <small class="desc" data-for="fps"></small>
           </label>
           <label>Bitráta / néző
             <select id="bitrate">
@@ -47,12 +59,14 @@
               <option value="40">40 Mbps</option>
               <option value="80">80 Mbps</option>
             </select>
+            <small class="desc" data-for="bitrate"></small>
           </label>
           <label>Tartalom
             <select id="hint">
               <option value="motion" selected>Játék / mozgás (FPS-t tartja)</option>
               <option value="detail">Szöveg / kód (élességet tartja)</option>
             </select>
+            <small class="desc" data-for="hint"></small>
           </label>
           <label>Kódoló (codec)
             <select id="codec">
@@ -61,14 +75,16 @@
               <option value="VP9">VP9</option>
               <option value="VP8">VP8 – processzoros (lassú)</option>
             </select>
+            <small class="desc" data-for="codec"></small>
           </label>
           <label>Hang
             <select id="audioSource">
               <option value="app">🎮 Csak egy program hangja (mint OBS-ben)</option>
-              <option value="system" selected>Teljes rendszerhang</option>
+              <option value="system" selected>Rendszerhang / böngészőlap hangja</option>
               <option value="none">Nincs hang</option>
               <option value="list">Hangeszköz választása… (pl. VB-Cable)</option>
             </select>
+            <small class="desc" data-for="audioSource"></small>
           </label>
         </div>
         <div id="appAudioRow" class="appAudio hidden">
@@ -78,26 +94,111 @@
             <button id="appRefresh" type="button" title="Lista frissítése">⟳</button>
           </div>
         </div>
-        <p class="hint" id="audioHint">Tipp: ha a haverok visszahallják magukat (hangcsevegő), válaszd a „🎮 Csak egy program hangja” opciót: így csak a játék hangja megy át.</p>
+        <p class="hint" id="uploadHint"></p>
         <button id="startBtn" class="primary">Stream indítása</button>
-        <p class="hint">Minden néző közvetlenül a te gépedhez csatlakozik, így a feltöltési sávszélességed kell: kb. bitráta × nézők száma.</p>
       </div>
       <div class="card">
         <h3>👀 Nézek</h3>
         <label>Szoba kód <input id="joinCode" maxlength="12" placeholder="pl. k7m2xq"></label>
         <button id="goJoinBtn">Tovább</button>
+        <p class="hint">A streamer a stream indítása után egy kódot és egy linket kap. Ha linket kaptál, csak nyisd meg, ide nem kell semmit beírni.</p>
+        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő.</p>
       </div>
     </div>
+
+    <h2 class="guideTitle">📖 Útmutató</h2>
+
+    <details class="help" open>
+      <summary>🎯 Melyik beállítás mire jó?</summary>
+      <div class="guideGrid">
+        <div class="guideCard">
+          <h4>🎮 Játék</h4>
+          <ul>
+            <li><b>Felbontás:</b> Natív</li>
+            <li><b>FPS:</b> 60 (120/144, ha a monitorod és a feltöltésed bírja)</li>
+            <li><b>Bitráta:</b> 15–25 Mbps</li>
+            <li><b>Tartalom:</b> Játék / mozgás</li>
+            <li><b>Codec:</b> H.264 (AV1, ha RTX 40-es vagy újabb kártyád van)</li>
+            <li><b>Hang:</b> 🎮 Csak egy program hangja → a játék</li>
+            <li><b>Megosztásnál:</b> <i>Ablak</i> fül → a játék ablaka. Ha fekete a kép, állítsd a játékot <i>keret nélküli ablakos (borderless)</i> módra, vagy válaszd a <i>Teljes képernyő</i> fület.</li>
+          </ul>
+        </div>
+        <div class="guideCard">
+          <h4>🎬 Film / videó</h4>
+          <ul>
+            <li><b>Felbontás:</b> 1080p (vagy Natív)</li>
+            <li><b>FPS:</b> 30 (a filmek 24–30 fps-esek, több nem kell)</li>
+            <li><b>Bitráta:</b> 8–15 Mbps</li>
+            <li><b>Tartalom:</b> Játék / mozgás</li>
+            <li><b>Hang:</b> böngészőben nézett videónál <i>Rendszerhang / böngészőlap hangja</i>; lejátszó programnál (VLC, MPC) 🎮 Csak egy program hangja → a lejátszó</li>
+            <li><b>Megosztásnál:</b> böngészőben a <i>Lap</i> fül → a videó lapja, és pipáld be a <i>lap hangjának megosztását</i>. Lejátszó programnál az <i>Ablak</i> fül.</li>
+            <li>⚠ Netflix, Disney+, HBO Max és hasonlók másolásvédelem miatt <b>fekete képet</b> adnak, ez nem a BroLive hibája.</li>
+          </ul>
+        </div>
+        <div class="guideCard">
+          <h4>🌐 Böngésző / munka</h4>
+          <ul>
+            <li><b>Felbontás:</b> Natív (hogy a szöveg éles legyen)</li>
+            <li><b>FPS:</b> 30</li>
+            <li><b>Bitráta:</b> 8 Mbps</li>
+            <li><b>Tartalom:</b> Szöveg / kód (élességet tartja)</li>
+            <li><b>Hang:</b> Nincs hang, vagy a lap hangja, ha kell</li>
+            <li><b>Megosztásnál:</b> egy weboldalhoz a <i>Lap</i> fül, programhoz (VS Code, Excel…) az <i>Ablak</i> fül.</li>
+          </ul>
+        </div>
+        <div class="guideCard">
+          <h4>💻 Asztal / egyéb</h4>
+          <ul>
+            <li><b>Felbontás:</b> Natív</li>
+            <li><b>FPS:</b> 60</li>
+            <li><b>Bitráta:</b> 15 Mbps</li>
+            <li><b>Tartalom:</b> Játék / mozgás</li>
+            <li><b>Hang:</b> Rendszerhang (mindent elküld, amit hallasz)</li>
+            <li><b>Megosztásnál:</b> <i>Teljes képernyő</i> fül → a monitor. Minden látszik, ami a képernyőn van, értesítések is!</li>
+          </ul>
+        </div>
+      </div>
+    </details>
+
     <details class="help">
-      <summary>🔊 Csak a játék hangja, visszhang nélkül (VB-Cable)</summary>
-      <p>A „Teljes rendszerhang” mindent elküld, amit a gépeden hallasz: a Discordon beszélő haverokat is (ezért hallják vissza magukat), meg az értesítéseket, Spotify-t stb. Ha csak a játék hangját akarod küldeni:</p>
+      <summary>🪟 A megosztás ablak fülei: mit válassz?</summary>
+      <p>A <b>Stream indítása</b> után a böngésző feldob egy ablakot, három füllel:</p>
+      <ul>
+        <li><b>Lap (Chrome-lap / böngészőlap):</b> egyetlen böngészőfül. A legjobb YouTube-hoz, Twitchhez, weboldalhoz. Alul pipáld be a <i>lap hangjának megosztását</i>, és csak annak a lapnak a hangja megy át. Stream közben a felső sávban át is válthatsz másik lapra.</li>
+        <li><b>Ablak:</b> egy konkrét program ablaka (játék, VLC, VS Code…). Csak az az ablak látszik, akkor is, ha mást is nyitsz fölé. Ha lerakod a tálcára, a kép megáll. Hangot ennél a fülnél a böngésző nem ad, ezért ilyenkor a <i>🎮 Csak egy program hangja</i> kell.</li>
+        <li><b>Teljes képernyő:</b> az egész monitor, minden, ami rajta van (értesítések, Discord stb. is). Itt pipálhatod be a <i>rendszerhang megosztását</i>. Teljes képernyős játékokhoz ez a legbiztosabb.</li>
+      </ul>
+    </details>
+
+    <details class="help">
+      <summary>⚙️ Mit csinálnak a beállítások?</summary>
+      <dl class="glossary">
+        <dt>Felbontás</dt>
+        <dd>Mekkora képet kapnak a nézők. A <b>Natív</b> a monitorod teljes felbontása. Kisebb felbontás kevesebb sávszélességet és gépet eszik, de homályosabb.</dd>
+        <dt>FPS</dt>
+        <dd>Hány kép megy át másodpercenként. Játéknál a 60 sima, a 30 akadozósnak tűnhet. Filmhez és böngészéshez a 30 elég. 120/144 csak akkor éri meg, ha a nézőknek is ilyen monitoruk van.</dd>
+        <dt>Bitráta / néző</dt>
+        <dd>Mennyi adatot küldesz <b>minden egyes</b> nézőnek másodpercenként. Több = szebb kép, de a feltöltésed kell hozzá: <i>bitráta × nézők száma</i>. Nézd meg a feltöltési sebességed (pl. speedtest.net), és maradj alatta kb. 70%-kal.</dd>
+        <dt>Tartalom</dt>
+        <dd>Mit tegyen a böngésző, ha kevés a sávszélesség. <b>Játék / mozgás:</b> inkább a felbontást veszi le, de az FPS marad. <b>Szöveg / kód:</b> a kép éles marad, de akadozhat.</dd>
+        <dt>Kódoló (codec)</dt>
+        <dd>Ezzel tömöríti a böngésző a videót. A <b>H.264</b> a videókártyán fut, így nem eszi a processzort, és nem esik le az FPS játék közben. Az <b>AV1</b> ugyanakkora bitrátán szebb, de csak újabb kártyák kódolják. A VP8/VP9 főleg processzorral megy, játék mellett kevés FPS-t ad.</dd>
+        <dt>Hang</dt>
+        <dd><b>🎮 Csak egy program hangja:</b> csak a kiválasztott program (pl. a játék) hangja megy át, a hangcsevegő és a többi nem. Ehhez a <i>BroLiveAudio.exe</i> segédprogramnak futnia kell. <b>Rendszerhang / böngészőlap hangja:</b> <i>Teljes képernyő</i> megosztásnál minden hang, <i>Lap</i> megosztásnál csak a lap hangja. <b>Hangeszköz:</b> egy felvevő eszköz, pl. VB-Cable.</dd>
+        <dt>Statisztika stream közben</dt>
+        <dd>Bal felül minden nézőnél látszik a felbontás, az FPS, a Mbps és a codec. <b>HW</b> = videókártya kódol (jó), <b>SW</b> = processzor. Ha <b>⚠ limit: processzor</b> látszik, válts H.264-re vagy vedd le a felbontást. Ha <b>⚠ limit: sávszélesség</b>, vegyél le a bitrátából.</dd>
+      </dl>
+    </details>
+
+    <details class="help">
+      <summary>🔊 Csak a játék hangja VB-Cable-lel (segédprogram nélkül)</summary>
+      <p>Ha nem akarod a BroLiveAudio.exe-t használni, a VB-Cable is megoldja:</p>
       <ol>
         <li>Telepítsd az ingyenes <b>VB-Audio Virtual Cable</b>-t (vb-audio.com/Cable), majd indítsd újra a gépet.</li>
         <li>Windows: <b>Gépház → Rendszer → Hang → Hangerőkeverő</b>, ott a játék <b>Kimeneti eszköze</b> legyen <b>CABLE Input</b>.</li>
-        <li>Hogy te is halld a játékot: <b>Gépház → Rendszer → Hang → További hangbeállítások → Felvétel</b> fül → <b>CABLE Output</b> → Tulajdonságok → <b>Figyelés</b> fül → pipáld be: <b>Az eszköz figyelése</b>, lejátszás: a fejhallgatód.</li>
+        <li>Hogy te is halld a játékot: <b>Hangbeállítások → Felvétel</b> fül → <b>CABLE Output</b> → Tulajdonságok → <b>Figyelés</b> fül → pipáld be: <b>Az eszköz figyelése</b>, lejátszás: a fejhallgatód.</li>
         <li>Itt a BroLive-ban a <b>Hang</b> legyen: <b>Hangeszköz választása…</b> → <b>CABLE Output</b>.</li>
       </ol>
-      <p>Így a nézők csak a játékot hallják, a Discordot és a többi hangot nem.</p>
     </details>
   </section>
 
