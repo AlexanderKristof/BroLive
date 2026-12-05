@@ -54,8 +54,23 @@
               <option value="detail">Szöveg / kód (élességet tartja)</option>
             </select>
           </label>
+          <label>Kódoló (codec)
+            <select id="codec">
+              <option value="H264" selected>H.264 – videókártyás (ajánlott)</option>
+              <option value="AV1">AV1 – videókártyás (RTX 40+, újabb AMD/Intel)</option>
+              <option value="VP9">VP9</option>
+              <option value="VP8">VP8 – processzoros (lassú)</option>
+            </select>
+          </label>
+          <label>Hang
+            <select id="audioSource">
+              <option value="system" selected>Teljes rendszerhang</option>
+              <option value="none">Nincs hang</option>
+              <option value="list">Hangeszköz választása… (pl. VB-Cable)</option>
+            </select>
+          </label>
         </div>
-        <label class="check"><input type="checkbox" id="withAudio" checked> Rendszerhang megosztása</label>
+        <p class="hint" id="audioHint">Tipp: ha a haverok visszahallják magukat (Discord), vagy csak a játék hangját akarod küldeni, használd a VB-Cable-t, lásd a leírást lent.</p>
         <button id="startBtn" class="primary">Stream indítása</button>
         <p class="hint">Minden néző közvetlenül a te gépedhez csatlakozik, így a feltöltési sávszélességed kell: kb. bitráta × nézők száma.</p>
       </div>
@@ -65,6 +80,17 @@
         <button id="goJoinBtn">Tovább</button>
       </div>
     </div>
+    <details class="help">
+      <summary>🔊 Csak a játék hangja, visszhang nélkül (VB-Cable)</summary>
+      <p>A „Teljes rendszerhang” mindent elküld, amit a gépeden hallasz: a Discordon beszélő haverokat is (ezért hallják vissza magukat), meg az értesítéseket, Spotify-t stb. Ha csak a játék hangját akarod küldeni:</p>
+      <ol>
+        <li>Telepítsd az ingyenes <b>VB-Audio Virtual Cable</b>-t (vb-audio.com/Cable), majd indítsd újra a gépet.</li>
+        <li>Windows: <b>Gépház → Rendszer → Hang → Hangerőkeverő</b>, ott a játék <b>Kimeneti eszköze</b> legyen <b>CABLE Input</b>.</li>
+        <li>Hogy te is halld a játékot: <b>Gépház → Rendszer → Hang → További hangbeállítások → Felvétel</b> fül → <b>CABLE Output</b> → Tulajdonságok → <b>Figyelés</b> fül → pipáld be: <b>Az eszköz figyelése</b>, lejátszás: a fejhallgatód.</li>
+        <li>Itt a BroLive-ban a <b>Hang</b> legyen: <b>Hangeszköz választása…</b> → <b>CABLE Output</b>.</li>
+      </ol>
+      <p>Így a nézők csak a játékot hallják, a Discordot és a többi hangot nem.</p>
+    </details>
   </section>
 
   <!-- Néző csatlakozás -->

@@ -75,6 +75,50 @@ for (const id of ['hostName', 'viewerName']) {
   el.addEventListener('change', () => localStorage.setItem('hl-name', el.value.trim()));
 }
 
+// hangforrás lista (VB-Cable stb.)
+async function loadAudioDevices(askPermission) {
+  const sel = $('#audioSource');
+  if (askPermission) {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: true });
+      s.getTracks().forEach((t) => t.stop());
+    } catch {
+      toast('Hangeszköz-engedély nélkül nem tudom listázni az eszközöket.');
+      sel.value = 'system';
+      return;
+    }
+  }
+  const devices = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'audioinput' && d.label);
+  if (!devices.length) return;
+  const keep = sel.value;
+  sel.querySelectorAll('option.dev').forEach((o) => o.remove());
+  sel.querySelector('option[value="list"]').hidden = true;
+  const saved = localStorage.getItem('hl-audio');
+  for (const d of devices) {
+    if (d.deviceId === 'default' || d.deviceId === 'communications') continue;
+    const o = document.createElement('option');
+    o.className = 'dev';
+    o.value = d.deviceId;
+    o.textContent = '🎙 ' + d.label;
+    sel.append(o);
+  }
+  if (askPermission) {
+    // ha van VB-Cable, válasszuk ki
+    const cable = [...sel.options].find((o) => /cable output/i.test(o.textContent));
+    sel.value = cable ? cable.value : (sel.querySelector('option.dev') || { value: 'system' }).value;
+    localStorage.setItem('hl-audio', sel.value);
+  } else if (saved && [...sel.options].some((o) => o.value === saved)) {
+    sel.value = saved;
+  } else {
+    sel.value = keep === 'list' ? 'system' : keep;
+  }
+}
+$('#audioSource').addEventListener('change', (e) => {
+  if (e.target.value === 'list') loadAudioDevices(true);
+  else localStorage.setItem('hl-audio', e.target.value);
+});
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) loadAudioDevices(false);
+
 // ---------- STREAMER ----------
 const host = {
   peer: null,
@@ -100,6 +144,60 @@ function applySenderParams(pc) {
     p.degradationPreference = host.hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
     sender.setParameters(p).catch((e) => console.warn('setParameters:', e));
   }
+}
+
+// SDP hangolás (mindkét oldalon lefut):
+// - a választott codec kerül előre (H.264/AV1 → videókártyás kódolás, nem a CPU)
+// - gyorsabb felfutás: a kapcsolat nem 0,3 Mbps-ról indul
+// - sztereó, jó minőségű Opus hang
+function tuneSdp(sdp, codec, bitrateMbps) {
+  const lines = sdp.split('\r\n');
+  let section = null;
+  const video = []; // { pt, name }
+  let opusPt = null;
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i];
+    if (l.startsWith('m=')) section = l.slice(2, 7);
+    const m = l.match(/^a=rtpmap:(\d+) ([\w-]+)\/(\d+)/);
+    if (!m) continue;
+    if (section === 'video' && !/^(rtx|red|ulpfec|flexfec-03)$/i.test(m[2])) video.push({ pt: m[1], name: m[2].toUpperCase() });
+    if (section === 'audio' && m[2].toLowerCase() === 'opus') opusPt = m[1];
+  }
+
+  // codec sorrend
+  if (codec) {
+    const mIdx = lines.findIndex((l) => l.startsWith('m=video'));
+    let pts = video.filter((v) => v.name === codec).map((v) => v.pt);
+    if (codec === 'H264') {
+      // a packetization-mode=1 változat előre (ezt kódolja hardveresen a Chrome)
+      const pm1 = pts.filter((pt) => lines.some((l) => l.startsWith(`a=fmtp:${pt} `) && l.includes('packetization-mode=1')));
+      pts = [...pm1, ...pts.filter((p) => !pm1.includes(p))];
+    }
+    if (mIdx >= 0 && pts.length) {
+      const parts = lines[mIdx].split(' ');
+      lines[mIdx] = [...parts.slice(0, 3), ...pts, ...parts.slice(3).filter((p) => !pts.includes(p))].join(' ');
+    }
+  }
+
+  const addFmtp = (pt, extra) => {
+    const i = lines.findIndex((l) => l.startsWith(`a=fmtp:${pt} `));
+    if (i >= 0) {
+      const keys = extra.split(';').map((kv) => kv.split('=')[0]);
+      const kept = lines[i].slice(`a=fmtp:${pt} `.length).split(';').filter((kv) => !keys.includes(kv.split('=')[0]));
+      lines[i] = `a=fmtp:${pt} ` + [...kept, extra].filter(Boolean).join(';');
+    } else {
+      const r = lines.findIndex((l) => l.startsWith(`a=rtpmap:${pt} `));
+      if (r >= 0) lines.splice(r + 1, 0, `a=fmtp:${pt} ${extra}`);
+    }
+  };
+
+  if (bitrateMbps) {
+    const kbps = Math.round(bitrateMbps * 1000);
+    const start = Math.round(kbps * 0.6);
+    for (const v of video) addFmtp(v.pt, `x-google-start-bitrate=${start}`);
+  }
+  if (opusPt) addFmtp(opusPt, 'stereo=1;sprop-stereo=1;maxaveragebitrate=256000;usedtx=0');
+  return lines.join('\r\n');
 }
 
 function broadcast(msg) {
@@ -131,12 +229,27 @@ async function startHost() {
     video.width = { ideal: 7680 };
     video.height = { ideal: 4320 };
   }
-  const audio = $('#withAudio').checked
-    ? { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 48000, channelCount: 2 }
+  host.codec = $('#codec').value;
+  const audioSource = $('#audioSource').value;
+  const cleanAudio = { echoCancellation: false, noiseSuppression: false, autoGainControl: false, sampleRate: 48000, channelCount: 2 };
+  const audio = audioSource === 'system'
+    ? { ...cleanAudio, restrictOwnAudio: true, suppressLocalAudioPlayback: false }
     : false;
 
+  // külön hangeszköz (pl. VB-Cable) – a képernyőválasztó előtt kérjük, hogy ne vesszen el a kattintás
+  let deviceAudio = null;
+  if (audioSource !== 'system' && audioSource !== 'none' && audioSource !== 'list') {
+    try {
+      deviceAudio = await navigator.mediaDevices.getUserMedia({ audio: { ...cleanAudio, deviceId: { exact: audioSource } } });
+    } catch (e) {
+      toast('A hangeszközt nem sikerült megnyitni: ' + e.name);
+      return;
+    }
+  }
+
+  let display;
   try {
-    host.stream = await navigator.mediaDevices.getDisplayMedia({
+    display = await navigator.mediaDevices.getDisplayMedia({
       video,
       audio,
       systemAudio: 'include',
@@ -144,9 +257,13 @@ async function startHost() {
       surfaceSwitching: 'include',
     });
   } catch (e) {
+    if (deviceAudio) deviceAudio.getTracks().forEach((t) => t.stop());
     toast('Képernyőmegosztás megszakítva.');
     return;
   }
+  host.stream = deviceAudio
+    ? new MediaStream([...display.getVideoTracks(), ...deviceAudio.getAudioTracks()])
+    : display;
 
   const vTrack = host.stream.getVideoTracks()[0];
   vTrack.contentHint = host.hint;
@@ -183,7 +300,10 @@ function openHostPeer() {
     conn.on('open', () => {
       const name = cleanName(conn.metadata && conn.metadata.name, 'Néző');
       // a streamer hívja fel a nézőt a képernyő-streammel
-      const call = peer.call(conn.peer, host.stream);
+      const call = peer.call(conn.peer, host.stream, {
+        metadata: { codec: host.codec, bitrate: host.bitrate },
+        sdpTransform: (sdp) => tuneSdp(sdp, host.codec, host.bitrate),
+      });
       host.viewers.set(conn.peer, { conn, call, name });
       const pc = call.peerConnection;
       if (pc) {
@@ -277,8 +397,13 @@ function startHostStats() {
         if (p) mbps = ((r.bytesSent - p.bytes) * 8) / ((r.timestamp - p.ts) * 1000);
         prev.set(id, { bytes: r.bytesSent, ts: r.timestamp });
         total += mbps;
-        const lim = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? ` (limit: ${r.qualityLimitationReason})` : '';
-        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps${lim}`);
+        const limNames = { cpu: 'processzor', bandwidth: 'sávszélesség', other: 'egyéb' };
+        const lim = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? ` ⚠ limit: ${limNames[r.qualityLimitationReason] || r.qualityLimitationReason}` : '';
+        const c = r.codecId && stats.get(r.codecId);
+        const codec = c ? c.mimeType.replace('video/', '') : '';
+        const hw = r.powerEfficientEncoder === true ? 'HW' : r.powerEfficientEncoder === false ? 'SW' : '';
+        const enc = [codec, hw].filter(Boolean).join(' ');
+        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps ${enc}${lim}`);
       });
     }
     if (host.viewers.size) lines.push(`Össz. feltöltés: ${total.toFixed(1)} Mbps`);
@@ -344,7 +469,10 @@ function startViewer() {
 
   peer.on('call', (call) => {
     viewer.call = call;
-    call.answer(); // csak fogadunk, nem küldünk semmit
+    const meta = call.metadata || {};
+    // csak fogadunk; a válaszban is a streamer által választott codec áll elöl,
+    // mert a küldő a válasz első codecét használja
+    call.answer(undefined, { sdpTransform: (sdp) => tuneSdp(sdp, meta.codec, meta.bitrate) });
     call.on('stream', async (stream) => {
       const v = $('#video');
       v.srcObject = stream;

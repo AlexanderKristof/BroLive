@@ -25,6 +25,9 @@ button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
 button.danger { background: var(--danger); border-color: var(--danger); }
 .hint { color: var(--muted); font-size: 12px; margin: 0; }
+.help { margin-top: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; }
+.help summary { cursor: pointer; font-weight: 600; }
+.help li { margin: 4px 0; }
 
 #live { flex: 1; display: flex; min-height: 0; }
 .stage { flex: 1; display: flex; flex-direction: column; min-width: 0; }
