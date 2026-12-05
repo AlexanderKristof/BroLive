@@ -43,11 +43,27 @@ function addChat(name, text, o = {}) {
     div.append(time, document.createTextNode(text));
   } else {
     div.className = 'msg' + (o.host ? ' host' : '') + (o.self ? ' self' : '') + (o.mention ? ' mention' : '');
+    if (!o.host && !o.self) {
+      div.dataset.who = name.toLowerCase();
+      if (isMuted(name)) div.classList.add('muted');
+    }
     const b = document.createElement('b');
     b.textContent = (o.host ? '🎥 ' : '') + name + ': ';
     div.append(time, b);
-    appendLinkified(div, text);
+    if (o.img) {
+      const img = document.createElement('img');
+      img.className = 'chatImg';
+      img.src = o.img;
+      img.alt = 'képkocka';
+      img.title = 'Kattints a nagyításhoz';
+      img.addEventListener('click', () => openLightbox(o.img));
+      img.addEventListener('load', () => { if (atBottomNow) box.scrollTop = box.scrollHeight; });
+      div.append(img);
+    } else {
+      appendLinkified(div, text);
+    }
   }
+  const atBottomNow = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   const atBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 40;
   box.append(div);
   if (atBottom) box.scrollTop = box.scrollHeight;
@@ -79,6 +95,21 @@ function isMention(text) {
   const esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return new RegExp('@' + esc + '(?![\\p{L}\\d])', 'iu').test(text);
 }
+// --- chat némítás: egy-egy ember üzenetei és emojijai csak nálam rejtve (név alapján, megjegyezzük) ---
+const mutedNames = new Set(JSON.parse(localStorage.getItem('hl-muted-names') || '[]'));
+function isMuted(name) {
+  return !!name && mutedNames.has(String(name).replace(/^🎥 /, '').toLowerCase());
+}
+function toggleMuteName(name) {
+  const k = name.toLowerCase();
+  if (mutedNames.has(k)) mutedNames.delete(k); else mutedNames.add(k);
+  localStorage.setItem('hl-muted-names', JSON.stringify([...mutedNames]));
+  document.querySelectorAll('#chat [data-who]').forEach((d) => d.classList.toggle('muted', mutedNames.has(d.dataset.who)));
+  toast(mutedNames.has(k) ? `🔇 ${name} elnémítva (csak nálad)` : `🔊 ${name} újra látszik`);
+  if (host.stream) renderViewers(memberList(), true);
+  else renderViewers(viewer.lastMembers || [], false);
+}
+
 // kapcsolat minősége a néző saját mérése alapján (ping, csomagvesztés, fps)
 function qualityLevel(q) {
   if (!q || Date.now() - q.t > 10000) return 'none';
@@ -104,9 +135,12 @@ function renderViewers(list, isHost) {
     const li = document.createElement('li');
     const n = document.createElement('span');
     n.textContent = m.name;
+    if (m.afk) n.className = 'afk';
+    if (isMuted(m.name)) n.classList.add('mutedName');
     if (isHost) li.append(qualityDot(m.q));
     li.append(n);
     const tags = [];
+    if (m.afk) tags.push('💤 nincs ott');
     if (m.co) tags.push('📺 streamel');
     if (m.relaying) tags.push(`↪ továbbad ${m.relaying}`);
     if (m.relayed) tags.push(`↩ ${m.relayed}-tól`);
@@ -115,6 +149,16 @@ function renderViewers(list, isHost) {
       t.className = 'tag';
       t.textContent = tags.join(' · ');
       li.append(t);
+    }
+    const me = viewer.peer && viewer.peer.id;
+    if (m.id !== me) {
+      const mu = document.createElement('button');
+      mu.className = 'muteName' + (isHost ? '' : ' push');
+      mu.type = 'button';
+      mu.textContent = isMuted(m.name) ? '🔇' : '💬';
+      mu.title = isMuted(m.name) ? `${m.name} üzenetei rejtve – kattints a visszakapcsoláshoz` : `${m.name} üzeneteinek és emojijainak elrejtése (csak nálad)`;
+      mu.addEventListener('click', () => toggleMuteName(m.name));
+      li.append(mu);
     }
     if (isHost) {
       const k = document.createElement('button');
@@ -489,7 +533,9 @@ const host = {
   maxDirect: 0,
   turn: null,
   paused: false,
-  pause: null, // { canvas, track, timer }
+  pause: null,
+  slow: 0, // lassú chat: ennyi mp-enként írhat egy néző (0 = ki)
+  sum: { msgs: 0, reacts: {}, clips: 0, imgs: 0, names: new Set(), peak: 0 }, // { canvas, track, timer }
   banned: new Set(),
   feeds: [], // a szoba összes streamje: [{ id, owner, name, kind }]
   // peerId -> { conn, name, calls: Map(feedId -> call), source: 'host' | relayPeerId, relayOk, gotScreen, children: Set, co }
@@ -595,6 +641,7 @@ function memberList() {
     relayed: v.source && v.source !== 'host' ? (host.viewers.get(v.source) || {}).name || '?' : null,
     relaying: v.children.size,
     q: v.q || null,
+    afk: !!v.afk,
   }));
 }
 function syncViewers() {
@@ -626,6 +673,9 @@ function broadcastFeeds() {
 }
 
 async function startHost() {
+  host.sum = { msgs: 0, reacts: {}, clips: 0, imgs: 0, names: new Set(), peak: 0 };
+  host.slow = 0;
+  updateSlowBtn();
   host.name = cleanName($('#hostName').value, 'Streamer');
   host.title = ($('#streamTitle').value || '').trim().slice(0, 60);
   host.password = ($('#roomPw').value || '').trim();
@@ -838,7 +888,10 @@ function hostOnConnect(conn) {
     members: memberList(),
     feeds: host.feeds,
     paused: host.paused,
+    slow: host.slow,
   });
+  host.sum.names.add(name);
+  host.sum.peak = Math.max(host.sum.peak, host.viewers.size);
   const joinText = md.re ? `${name} visszacsatlakozott.` : `${name} csatlakozott.`;
   addChat(null, joinText);
   playSound('join');
@@ -904,10 +957,28 @@ function hostOnData(peerId, msg) {
   if (msg.type === 'chat') {
     const text = String(msg.text || '').slice(0, 300);
     if (!text.trim()) return;
+    if (host.slow && Date.now() - (v.lastChat || 0) < host.slow * 1000 - 500) {
+      if (v.conn.open) v.conn.send({ type: 'sys', text: `🐢 Lassú chat: ${host.slow} mp-enként írhatsz.` });
+      return;
+    }
+    v.lastChat = Date.now();
+    host.sum.msgs++;
     const mention = isMention(text);
+    if (!isMuted(v.name)) playSound(mention ? 'mention' : 'chat');
     addChat(v.name, text, { mention });
-    playSound(mention ? 'mention' : 'chat');
     broadcast({ type: 'chat', name: v.name, text, from: peerId });
+  } else if (msg.type === 'img') {
+    const data = String(msg.data || '');
+    if (!IMG_RE.test(data) || data.length > IMG_MAX) return;
+    if (Date.now() - (v.lastImg || 0) < IMG_COOLDOWN - 1000) return;
+    v.lastImg = Date.now();
+    host.sum.imgs++;
+    addChat(v.name, '', { img: data });
+    if (!isMuted(v.name)) playSound('chat');
+    broadcast({ type: 'img', name: v.name, data, from: peerId });
+  } else if (msg.type === 'afk') {
+    v.afk = !!msg.on;
+    syncViewers();
   } else if (msg.type === 'q') {
     const q = { rtt: Math.max(0, Math.round(+msg.rtt || 0)), loss: Math.max(0, Math.round((+msg.loss || 0) * 10) / 10), fps: Math.round(+msg.fps || 0), want: host.fps, relay: !!msg.relay, t: Date.now() };
     const before = qualityLevel(v.q);
@@ -931,6 +1002,7 @@ function hostOnData(peerId, msg) {
   } else if (msg.type === 'co-stop') {
     removeCoStream(peerId);
   } else if (msg.type === 'clip') {
+    host.sum.clips++;
     addChat(null, `🎬 ${v.name} klipet mentett.`);
     broadcast({ type: 'sys', text: `🎬 ${v.name} klipet mentett.` }, peerId);
   }
@@ -987,6 +1059,8 @@ function kickViewer(peerId) {
 
 function stopHost() {
   if (!host.stream) return;
+  const summary = { ...host.sum, dur: Date.now() - host.startedAt, title: host.title };
+  setTimeout(() => showSummary(summary), 400);
   broadcast({ type: 'end' });
   if (rec.mr) rec.mr.stop();
   setTimeout(() => {
@@ -1439,7 +1513,7 @@ async function saveClip() {
   downloadBlob(blob, `BroLive-klip-${stamp()}.${clip.ext}`);
   toast(`🎬 Klip mentve (${secs} mp)`);
   const who = host.stream ? host.name : viewer.name;
-  if (host.stream) broadcast({ type: 'sys', text: `🎬 ${who} klipet mentett.` });
+  if (host.stream) { host.sum.clips++; broadcast({ type: 'sys', text: `🎬 ${who} klipet mentett.` }); }
   else if (viewer.conn && viewer.conn.open) viewer.conn.send({ type: 'clip' });
   addChat(null, `🎬 Klip mentve (utolsó ${secs} mp).`);
 }
@@ -1674,6 +1748,23 @@ function syncFeedList(list) {
   renderLayout();
 }
 
+// streamenkénti hangerő: alapból nagy nézetben csak a kiválasztott szól, egymás mellett mind;
+// a 🔊/🔇 gombbal egy stream kézzel mindig szólóra vagy mindig némára állítható
+const feedVol = new Map(); // feedId -> { level: 0–100, on: null | true | false }
+function feedVolOf(id) {
+  if (!feedVol.has(id)) feedVol.set(id, { level: 100, on: null });
+  return feedVol.get(id);
+}
+function feedAudible(m) {
+  const f = feedVolOf(m.feed.id);
+  if (f.on !== null) return f.on;
+  return layout === 'grid' || m.feed.id === selectedFeed;
+}
+function feedSpkIcon(m) {
+  const f = feedVolOf(m.feed.id);
+  return !feedAudible(m) || f.level === 0 ? '🔇' : '🔊';
+}
+
 function renderLayout() {
   const screens = screenFeeds();
   const grid = layout === 'grid' && screens.length > 1;
@@ -1684,12 +1775,33 @@ function renderLayout() {
   bar.classList.toggle('hidden', screens.length < 2);
   if (screens.length >= 2) {
     for (const m of screens) {
+      const item = document.createElement('span');
+      item.className = 'feedItem';
       const b = document.createElement('button');
       b.type = 'button';
       b.textContent = '📺 ' + m.feed.name;
       b.classList.toggle('active', !grid && m.feed.id === selectedFeed);
       b.addEventListener('click', () => { selectedFeed = m.feed.id; userPicked = true; layout = 'single'; renderLayout(); });
-      bar.append(b);
+      item.append(b);
+      if (!m.local) {
+        const f = feedVolOf(m.feed.id);
+        const sp = document.createElement('button');
+        sp.type = 'button';
+        sp.className = 'feedSpk';
+        sp.textContent = feedSpkIcon(m);
+        sp.title = 'Ennek a streamnek a hangja: kattintásra mindig szól / némítva (akkor is, ha nem ezt nézed)';
+        sp.addEventListener('click', () => { f.on = !feedAudible(m); if (f.on && f.level === 0) f.level = 50; renderLayout(); playAll(); });
+        const r = document.createElement('input');
+        r.type = 'range';
+        r.min = 0;
+        r.max = 100;
+        r.value = f.level;
+        r.className = 'feedVol';
+        r.title = m.feed.name + ' hangereje';
+        r.addEventListener('input', () => { f.level = +r.value; applyVolume(); sp.textContent = feedSpkIcon(m); });
+        item.append(sp, r);
+      }
+      bar.append(item);
     }
     const g = document.createElement('button');
     g.type = 'button';
@@ -2006,6 +2118,9 @@ function viewerOnData(msg) {
         if (!ice.some((s) => s.urls === msg.turn.urls)) ice.push(msg.turn);
       }
       $('#camPip').classList.toggle('pausedHide', !!msg.paused);
+      setSlow(msg.slow || 0);
+      afk.sent = false;
+      afkCheck();
       setMembers(msg.members);
       setLiveTitle(msg.title);
       startLiveTimer(msg.startedAt);
@@ -2024,8 +2139,19 @@ function viewerOnData(msg) {
         const self = msg.from === (viewer.peer && viewer.peer.id);
         const mention = !self && isMention(msg.text);
         addChat(msg.name, msg.text, { host: msg.host, self, mention });
-        if (!self) playSound(mention ? 'mention' : 'chat');
+        if (!self && !(isMuted(msg.name) && !msg.host)) playSound(mention ? 'mention' : 'chat');
       }
+      break;
+    case 'img': {
+      const data = String(msg.data || '');
+      if (!IMG_RE.test(data) || data.length > IMG_MAX) break;
+      const self = msg.from === (viewer.peer && viewer.peer.id);
+      addChat(msg.name, '', { host: msg.host, self, img: data });
+      if (!self && !(isMuted(msg.name) && !msg.host)) playSound('chat');
+      break;
+    }
+    case 'slow':
+      setSlow(msg.sec);
       break;
     case 'sys':
       addChat(null, msg.text);
@@ -2041,7 +2167,7 @@ function viewerOnData(msg) {
       syncFeedList(msg.list);
       break;
     case 'react':
-      if (msg.from !== (viewer.peer && viewer.peer.id)) showReaction(msg.e, msg.name);
+      if (msg.from !== (viewer.peer && viewer.peer.id) && !(msg.from !== 'host' && isMuted(msg.name))) showReaction(msg.e, msg.name);
       break;
     case 'relay-to':
       relayTo(msg.peer);
@@ -2060,6 +2186,7 @@ function viewerOnData(msg) {
 }
 
 function setMembers(list) {
+  viewer.lastMembers = list;
   viewer.memberIds = new Set(list.map((m) => m.id));
   renderViewers(list, false);
 }
@@ -2287,9 +2414,9 @@ function applyVolume() {
   for (const m of media.values()) {
     if (!m.video) continue;
     if (m.local) { m.video.muted = true; continue; }
-    m.video.volume = vol.level / 100;
-    // egy nagy nézetben csak a kiválasztott stream szól, egymás mellett mind
-    m.video.muted = vol.muted || vol.blocked || (layout !== 'grid' && m.feed.id !== selectedFeed);
+    const f = feedVolOf(m.feed.id);
+    m.video.volume = (vol.level / 100) * (f.level / 100);
+    m.video.muted = vol.muted || vol.blocked || f.level === 0 || !feedAudible(m);
   }
   localStorage.setItem('hl-volume', vol.level);
   localStorage.setItem('hl-muted', vol.muted ? '1' : '0');
@@ -2409,7 +2536,8 @@ function hostOnReact(peerId, e) {
   if (!v || !EMOJIS.includes(e)) return;
   if (!reactBuckets.has(peerId)) reactBuckets.set(peerId, makeBucket(REACT_BURST + 1, REACT_REFILL_MS * 0.8));
   if (!bucketTake(reactBuckets.get(peerId))) return;
-  showReaction(e, v.name);
+  host.sum.reacts[e] = (host.sum.reacts[e] || 0) + 1;
+  if (!isMuted(v.name)) showReaction(e, v.name);
   broadcast({ type: 'react', e, name: v.name, from: peerId });
 }
 
@@ -2428,6 +2556,7 @@ function sendReaction(e) {
   if (!bucketTake(myBucket)) { updateReactButtons(); return; }
   lastReact = now;
   if (host.stream) {
+    host.sum.reacts[e] = (host.sum.reacts[e] || 0) + 1;
     showReaction(e, '🎥 ' + host.name);
     broadcast({ type: 'react', e, name: '🎥 ' + host.name, from: 'host' });
   } else if (viewer.conn && viewer.conn.open) {
@@ -2452,6 +2581,145 @@ document.addEventListener('keydown', (ev) => {
   if (i >= 0) sendReaction(EMOJIS[i]);
 });
 
+// ---------- LASSÚ CHAT ----------
+const SLOW_STEPS = [0, 5, 10, 30];
+function setSlow(sec) {
+  viewer.slow = +sec || 0;
+  $('#chatInput').placeholder = viewer.slow ? `🐢 Lassú chat: ${viewer.slow} mp-enként írhatsz…` : 'Írj valamit…';
+}
+function updateSlowBtn() {
+  $('#slowBtn').textContent = host.slow ? `🐢 ${host.slow} mp` : '🐢 Lassú chat';
+  $('#slowBtn').classList.toggle('on', !!host.slow);
+}
+$('#slowBtn').addEventListener('click', () => {
+  host.slow = SLOW_STEPS[(SLOW_STEPS.indexOf(host.slow) + 1) % SLOW_STEPS.length];
+  updateSlowBtn();
+  const text = host.slow ? `🐢 Lassú chat bekapcsolva: ${host.slow} mp-enként lehet írni.` : '🐢 Lassú chat kikapcsolva.';
+  addChat(null, text);
+  broadcast({ type: 'slow', sec: host.slow });
+  broadcast({ type: 'sys', text });
+});
+
+// ---------- AFK: ha a néző lapja 2 perce a háttérben van, a listában 💤 ----------
+const AFK_MS = 120000;
+const afk = { timer: null, sent: false };
+function afkCheck() {
+  clearTimeout(afk.timer);
+  if (host.stream || !viewer.conn || !viewer.conn.open) return;
+  if (document.hidden) {
+    afk.timer = setTimeout(() => {
+      if (document.hidden && viewer.conn && viewer.conn.open && !afk.sent) { viewer.conn.send({ type: 'afk', on: true }); afk.sent = true; }
+    }, AFK_MS);
+  } else if (afk.sent) {
+    viewer.conn.send({ type: 'afk', on: false });
+    afk.sent = false;
+  }
+}
+document.addEventListener('visibilitychange', afkCheck);
+
+// ---------- KÉPKOCKA A CHATBE ----------
+const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
+const IMG_MAX = 600000;
+const IMG_COOLDOWN = 10000;
+let lastSnap = 0;
+function snapToChat() {
+  const v = mainVideo();
+  if (!v || !v.videoWidth) { toast('Még nincs kép.'); return; }
+  const wait = IMG_COOLDOWN - (Date.now() - lastSnap);
+  if (wait > 0) { toast(`Várj még ${Math.ceil(wait / 1000)} mp-et a következő képig.`); return; }
+  if (!host.stream && !(viewer.conn && viewer.conn.open)) return;
+  const scale = Math.min(1, 960 / v.videoWidth);
+  const c = document.createElement('canvas');
+  c.width = Math.round(v.videoWidth * scale);
+  c.height = Math.round(v.videoHeight * scale);
+  c.getContext('2d').drawImage(v, 0, 0, c.width, c.height);
+  let data = c.toDataURL('image/jpeg', 0.75);
+  if (data.length > IMG_MAX) data = c.toDataURL('image/jpeg', 0.5);
+  if (data.length > IMG_MAX) { toast('A kép túl nagy.'); return; }
+  lastSnap = Date.now();
+  if (host.stream) {
+    host.sum.imgs++;
+    addChat(host.name, '', { host: true, self: true, img: data });
+    broadcast({ type: 'img', name: host.name, data, from: 'host', host: true });
+  } else {
+    viewer.conn.send({ type: 'img', data });
+  }
+}
+document.querySelectorAll('.snapBtn').forEach((b) => b.addEventListener('click', snapToChat));
+
+// ---------- ABLAK (gyorsbillentyűk, összesítő, nagyított kép) ----------
+function openModal(build, cls) {
+  const body = $('#modalBody');
+  body.innerHTML = '';
+  build(body);
+  $('#modal').className = 'modal' + (cls ? ' ' + cls : '');
+}
+function closeModal() { $('#modal').classList.add('hidden'); }
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal' || e.target.closest('.modalClose')) closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('#modal').classList.contains('hidden')) closeModal(); });
+function el(tag, text, cls) {
+  const x = document.createElement(tag);
+  if (text != null) x.textContent = text;
+  if (cls) x.className = cls;
+  return x;
+}
+function openLightbox(src) {
+  openModal((b) => { const img = el('img', null, 'big'); img.src = src; b.append(img); }, 'lightbox');
+}
+function showKeys() {
+  const isHost = !!host.stream;
+  const rows = [
+    ['P', 'Képernyőkép mentése'],
+    ['C', 'Klip: az első nyomás bekapcsolja, utána menti a legutóbbi ~30 mp-et'],
+    ['1 – 8', 'Emoji reakció'],
+    ['N', 'Nem zavarható mód (nincs hangjelzés, emoji-repkedés)'],
+  ];
+  if (isHost) rows.push(['B', 'Szünet / folytatás']);
+  else rows.push(['M', 'Némítás'], ['↑ / ↓', 'Hangerő (görgővel is a kép fölött)'], ['F', 'Teljes képernyő (dupla kattintás a képre is)']);
+  rows.push(['?', 'Ez a lista'], ['Esc', 'Ablak bezárása']);
+  openModal((b) => {
+    b.append(el('h3', '⌨️ Gyorsbillentyűk'));
+    const t = el('table', null, 'keys');
+    for (const [k, d] of rows) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.append(el('kbd', k));
+      tr.append(td, el('td', d));
+      t.append(tr);
+    }
+    b.append(t, el('p', 'Chat írása közben a billentyűk nem működnek, hogy ne zavarjanak.', 'hint'));
+  });
+}
+$('#keysBtn').addEventListener('click', showKeys);
+document.addEventListener('keydown', (e) => {
+  if ($('#live').classList.contains('hidden') || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+  if (e.key === '?') showKeys();
+});
+
+// ---------- STREAM ÖSSZEFOGLALÓ ----------
+function showSummary(s) {
+  const top = Object.entries(s.reacts).sort((a, b) => b[1] - a[1]).slice(0, 3);
+  const totalReacts = Object.values(s.reacts).reduce((a, b) => a + b, 0);
+  openModal((b) => {
+    b.append(el('h3', '📋 A stream véget ért'));
+    if (s.title) b.append(el('div', s.title, 'sumTitle'));
+    const grid = el('div', null, 'sumGrid');
+    const tile = (big, small) => { const d = el('div', null, 'sumTile'); d.append(el('b', big), el('span', small)); grid.append(d); };
+    tile(fmtDuration(s.dur), 'időtartam');
+    tile(String(s.names.size), 'néző összesen');
+    tile(String(s.peak), 'egyszerre max.');
+    tile(String(s.msgs), 'chat üzenet');
+    tile(String(totalReacts), 'reakció');
+    tile(String(s.clips), 'mentett klip');
+    if (s.imgs) tile(String(s.imgs), 'kép a chatben');
+    b.append(grid);
+    if (top.length) b.append(el('p', 'Legnépszerűbb reakció: ' + top.map(([e, n]) => `${e} ×${n}`).join('   ')));
+    if (s.names.size) b.append(el('p', 'Nézők: ' + [...s.names].join(', '), 'hint'));
+    else b.append(el('p', 'Most senki nem nézte – legközelebb küldd el előre a linket!', 'hint'));
+  });
+}
+
 // ---------- CHAT ----------
 $('#chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -2460,9 +2728,17 @@ $('#chatForm').addEventListener('submit', (e) => {
   if (!text) return;
   input.value = '';
   if (host.stream) {
+    host.sum.msgs++;
     addChat(host.name, text, { host: true, self: true });
     broadcast({ type: 'chat', name: host.name, text, from: 'host', host: true });
   } else if (viewer.conn && viewer.conn.open) {
+    const wait = viewer.slow * 1000 - (Date.now() - (viewer.lastSent || 0));
+    if (viewer.slow && wait > 0) {
+      input.value = text;
+      toast(`🐢 Lassú chat: még ${Math.ceil(wait / 1000)} mp`);
+      return;
+    }
+    viewer.lastSent = Date.now();
     viewer.conn.send({ type: 'chat', text });
   }
 });

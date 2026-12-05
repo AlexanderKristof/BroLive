@@ -239,6 +239,20 @@
         <dd>A streamer nézőlistájában minden név előtt egy pötty mutatja, milyen a kapcsolata: 🟢 jó, 🟡 akadozhat, 🔴 rossz (villog). Ha fölé viszed az egeret, látod a pinget, a csomagvesztést és az fps-t. Ha többeknél sárga/piros, vegyél lejjebb a bitrátán.</dd>
         <dt>🌙 Nem zavarható mód</dt>
         <dd>A nézőlista feletti 🌙 gomb (vagy az <b>N</b> billentyű) kikapcsolja nálad a hangjelzéseket és a repkedő emojikat, ha épp koncentrálsz. A chat üzenetek ugyanúgy megjelennek. Csak nálad hat, a többieknél nem.</dd>
+        <dt>🔊 Hangerő streamenként</dt>
+        <dd>Ha többen streamelnek, fent a sávban minden stream mellett van egy saját hangerő-csúszka és egy 🔊/🔇 gomb. Alapból csak az szól, amit nézel (egymás mellett mind), de a 🔊-val beállíthatod, hogy egy stream akkor is szóljon, ha épp a másikat nézed.</dd>
+        <dt>⌨️ Gyorsbillentyűk</dt>
+        <dd>A <b>?</b> billentyű vagy a nézőlista feletti ⌨️ gomb megmutatja az összes billentyűt.</dd>
+        <dt>💬 / 🔇 Valaki elnémítása</dt>
+        <dd>A nézőlistában a név melletti 💬 gombbal elrejtheted valakinek az üzeneteit, képeit és emojijait – csak nálad, ő nem tud róla. Újra kattintva visszajön.</dd>
+        <dt>🐢 Lassú chat</dt>
+        <dd>A streamer a 🐢 gombbal beállíthatja, hogy a nézők csak 5, 10 vagy 30 másodpercenként írhassanak (ki → 5 → 10 → 30 → ki).</dd>
+        <dt>💤 AFK</dt>
+        <dd>Ha egy néző lapja 2 perce a háttérben van, a nézőlistában 💤 jelenik meg mellette. Amint visszajön, eltűnik.</dd>
+        <dt>🖼 Kép a chatbe</dt>
+        <dd>A 🖼 Chatbe gomb a mostani képkockát elküldi a chatbe („nézd ezt!”). Rákattintva nagyban megnyílik. 10 másodpercenként egy küldhető.</dd>
+        <dt>📋 Összefoglaló</dt>
+        <dd>A stream leállításakor a streamer kap egy összesítőt: meddig ment, hányan nézték, hány üzenet, reakció, klip és kép volt, és melyik volt a kedvenc emoji.</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -332,7 +346,9 @@
           <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="shotBtnHost" title="Képernyőkép (P)">📸</button>
+          <button class="snapBtn" title="A mostani képkocka elküldése a chatbe">🖼 Chatbe</button>
           <button id="lockBtn" title="Új nézők ne tudjanak belépni">🔓 Nyitott</button>
+          <button id="slowBtn" title="Lassú chat: a nézők csak X másodpercenként írhatnak (kattintásra: ki → 5 → 10 → 30 mp)">🐢 Lassú chat</button>
           <button id="titleBtn" title="Stream címének módosítása">✏️ Cím</button>
           <button id="stopBtn" class="danger">Stream leállítása</button>
         </div>
@@ -342,6 +358,7 @@
           <span id="volumeLabel" class="volLabel">100%</span>
           <button id="fsBtn">⛶ Teljes képernyő</button>
           <button id="shotBtn" title="Képernyőkép teljes felbontásban (P)">📸 Kép</button>
+          <button class="snapBtn" title="A mostani képkocka elküldése a chatbe („nézd ezt!”)">🖼 Chatbe</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="camHideBtn" class="hidden" title="A streamer kamerájának elrejtése">📷 Kamera elrejtése</button>
           <button id="coBtn" title="A te képernyődet is látják a többiek">📺 Én is streamelek</button>
@@ -351,7 +368,7 @@
     </div>
     <aside class="side">
       <div class="viewers">
-        <div class="viewersHead"><b>Nézők (<span id="viewerCount">0</span>)</b><span class="headBtns"><button id="dndBtn" class="iconBtn" type="button"></button><button id="soundBtn" class="iconBtn" title="Hangjelzés új üzenetnél / belépésnél"></button></span></div>
+        <div class="viewersHead"><b>Nézők (<span id="viewerCount">0</span>)</b><span class="headBtns"><button id="keysBtn" class="iconBtn" type="button" title="Gyorsbillentyűk (?)">⌨️</button><button id="dndBtn" class="iconBtn" type="button"></button><button id="soundBtn" class="iconBtn" title="Hangjelzés új üzenetnél / belépésnél"></button></span></div>
         <ul id="viewerList"></ul>
       </div>
       <div class="chatWrap">
@@ -363,6 +380,7 @@
     </aside>
   </section>
 
+  <div id="modal" class="modal hidden"><div class="modalBox"><button class="modalClose" type="button" title="Bezárás (Esc)">✕</button><div id="modalBody"></div></div></div>
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>
 </body>

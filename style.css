@@ -99,6 +99,33 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; backgrou
 .iconBtn { padding: 2px 8px; font-size: 15px; background: transparent; }
 .viewers li { display: flex; align-items: center; gap: 6px; }
 .viewers li .tag { font-size: 11px; color: var(--muted); }
+.viewers li .muteName { margin-left: auto; padding: 0 5px; font-size: 12px; line-height: 18px; background: transparent; border-color: transparent; opacity: .55; }
+.viewers li .muteName:hover { opacity: 1; border-color: var(--border); }
+.viewers li .muteName + .kick { margin-left: 0; }
+.viewers li .afk { opacity: .55; }
+.viewers li .mutedName { text-decoration: line-through; opacity: .6; }
+.chat .msg.muted { display: none; }
+.chatImg { display: block; max-width: 100%; max-height: 160px; margin-top: 4px; border-radius: 6px; border: 1px solid var(--border); cursor: zoom-in; }
+#slowBtn.on { border-color: #30c552; color: #30c552; }
+.feedItem { display: inline-flex; align-items: center; gap: 2px; }
+.feedSpk { padding: 3px 5px !important; font-size: 12px; background: transparent; }
+.feedVol { width: 60px; padding: 0; accent-color: var(--accent); }
+.modal { position: fixed; inset: 0; z-index: 50; background: rgba(0,0,0,.6); display: flex; align-items: center; justify-content: center; padding: 16px; }
+.modalBox { position: relative; background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 18px 22px; max-width: 560px; width: 100%; max-height: 90vh; overflow: auto; box-shadow: 0 10px 40px rgba(0,0,0,.5); }
+.modalBox h3 { margin: 0 0 12px; }
+.modalClose { position: absolute; top: 10px; right: 10px; padding: 2px 8px; background: transparent; }
+.modal.lightbox .modalBox { max-width: 95vw; width: auto; padding: 8px; background: #000; }
+.modal.lightbox img.big { display: block; max-width: calc(95vw - 16px); max-height: 85vh; }
+.modal.lightbox .modalClose { color: #fff; background: rgba(0,0,0,.6); z-index: 1; }
+table.keys { border-collapse: collapse; width: 100%; }
+table.keys td { padding: 5px 8px; border-bottom: 1px solid var(--border); }
+table.keys td:first-child { width: 80px; white-space: nowrap; }
+kbd { display: inline-block; min-width: 24px; text-align: center; padding: 2px 7px; border: 1px solid var(--border); border-bottom-width: 3px; border-radius: 5px; background: var(--panel2); font: 600 13px ui-monospace, Consolas, monospace; }
+.sumTitle { color: var(--muted); margin: -6px 0 12px; }
+.sumGrid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.sumTile { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.sumTile b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.sumTile span { color: var(--muted); font-size: 12px; }
 .viewers li .kick { margin-left: auto; padding: 0 6px; font-size: 12px; line-height: 18px; background: transparent; color: var(--danger); border-color: transparent; }
 .viewers li .kick:hover { border-color: var(--danger); }
 .qdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #666; box-shadow: 0 0 0 2px rgba(0,0,0,.15); }

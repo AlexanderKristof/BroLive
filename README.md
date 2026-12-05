@@ -32,6 +32,13 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Kimenő hangerő csúszka: a streamer élőben állítja, milyen hangosan megy ki a játék hangja (0–200%)
 - Kapcsolat-jelző a nézőlistában (zöld / sárga / piros pötty, ping és csomagvesztés alapján)
 - Nem zavarható mód (🌙 vagy N): nincs hangjelzés és repkedő emoji
+- Hangerő streamenként, ha többen streamelnek (egyszerre több is szólhat)
+- Gyorsbillentyű-lista (? billentyű)
+- Chat némítás: valaki üzenetei, képei, emojijai csak nálad rejtve
+- Lassú chat (5 / 10 / 30 mp)
+- AFK-jelző: 💤, ha egy néző lapja 2 perce a háttérben van
+- Képkocka küldése a chatbe, kattintásra nagyítva
+- Összefoglaló a stream végén (időtartam, nézők, üzenetek, reakciók, klipek)
 - Telefonról is nézhető (streamelni csak gépről lehet)
 - NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 
