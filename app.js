@@ -175,6 +175,7 @@ function openHostPeer() {
     url.search = '?room=' + host.code;
     url.hash = '';
     $('#shareLink').value = url.toString();
+    $('#roomCode').textContent = host.code;
     addChat(null, `Élőben vagy! Szoba kód: ${host.code}. Küldd el a linket a haveroknak.`);
   });
 
@@ -287,14 +288,17 @@ function startHostStats() {
 
 $('#startBtn').addEventListener('click', startHost);
 $('#stopBtn').addEventListener('click', stopHost);
-$('#copyBtn').addEventListener('click', async () => {
+async function copyText(text, msg) {
   try {
-    await navigator.clipboard.writeText($('#shareLink').value);
-    toast('Link kimásolva!');
+    await navigator.clipboard.writeText(text);
+    toast(msg);
   } catch {
-    $('#shareLink').select();
+    toast('Nem sikerült másolni, jelöld ki kézzel.');
   }
-});
+}
+$('#copyBtn').addEventListener('click', () => copyText($('#shareLink').value, 'Link kimásolva!'));
+$('#copyCodeBtn').addEventListener('click', () => host.code && copyText(host.code, 'Kód kimásolva: ' + host.code));
+$('#roomCode').addEventListener('click', () => $('#copyCodeBtn').click());
 $('#liveBitrate').addEventListener('change', (e) => {
   host.bitrate = +e.target.value;
   for (const v of host.viewers.values()) if (v.call.peerConnection) applySenderParams(v.call.peerConnection);
