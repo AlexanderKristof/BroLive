@@ -44,6 +44,11 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Chat parancsok: /dobás, /érme, /választ (a streamer gépe sorsol)
 - Automatikus minőség: a bitráta a nézők csomagvesztése alapján csökken és nő vissza
 - Belehallgatás: a streamer hallja, mi megy ki a nézőknek
+- Gyors forrásváltás és képvágás stream közben
+- Késleltetés stream snipe ellen: 5 mp-től 15 percig (kép és hang együtt), indulás előtt „Indul … múlva” kártya
+- Egyszer használatos meghívó linkek, „csak meghívóval” mód
+- Feltöltés mérése a kezdőlapon (hány néző fér bele)
+- Nézőknél: alacsony késés mód, hangkiegyenlítés, fényerő / kontraszt / élesítés
 - Telefonról is nézhető (streamelni csak gépről lehet)
 - NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 

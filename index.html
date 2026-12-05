@@ -110,6 +110,7 @@
           </div>
         </div>
         <p class="hint" id="uploadHint"></p>
+        <div class="netTest"><button id="netTestBtn" type="button" title="Megméri a feltöltésedet (a Cloudflare mérőszerverére küld véletlen adatot, a te adataidat nem)">⚡ Feltöltés mérése</button><span id="netResult" class="hint">Megmondja, hány néző fér bele a netedbe.</span></div>
         <details class="adv">
           <summary>⚙️ Haladó beállítások (sok néző, NAT/tűzfal)</summary>
           <label>Továbbadás: közvetlen nézők max. száma
@@ -270,6 +271,18 @@
         <dd>A streamer <b>📶 Auto</b> gombjával bekapcsolható. Ha a közvetlen nézők legalább felénél csomagvesztés van, egy fokkal lejjebb veszi a bitrátát; ha 30 mp-ig mindenkinél tiszta, visszaemeli – de legfeljebb arra, amit te állítottál be. Minden változást kiír a chatbe (csak neked).</dd>
         <dt>🎧 Belehallgatás</dt>
         <dd>A streamer 🎧 gombjával meghallgathatod, mi megy ki a nézőknek (a 🎵 hangerővel együtt). Így ellenőrizheted, hogy tényleg csak a játék hangja megy-e. Fejhallgatóval használd!</dd>
+        <dt>🔄 Forrásváltás</dt>
+        <dd>A <b>🔄 Forrás</b> gombbal stream közben másik ablakra vagy képernyőre válthatsz. A nézőknél nem szakad meg semmi, csak kicserélődik a kép.</dd>
+        <dt>✂️ Vágás</dt>
+        <dd>A <b>✂️ Vágás</b> gombbal kijelölheted a képernyő egy részét (egérrel húzva, vagy kész arányokkal: 16:9, 4:3, bal/jobb fele). Jó például ultraszéles monitornál vagy ha a képernyő egy része privát.</dd>
+        <dt>⏳ Késleltetés (stream snipe ellen)</dt>
+        <dd>A streamer beállíthatja, hogy a nézők 5 mp-től akár <b>15 percig</b> később lássák és hallják a streamet, így fontos meccsen az ellenfél nem tudja kilesni. Bekapcsoláskor a nézők egy „Indul … múlva” kártyát látnak, élő kép egy pillanatra sem megy ki. A kép a gép memóriájában vár (pl. 7 percnél kb. 450 MB), ezért hosszú késleltetésnél kisebb bitrátával tárolódik. Forrásváltás és vágás közben a késleltetés megmarad. Chrome, Edge vagy Opera kell hozzá.</dd>
+        <dt>🎟 Meghívók</dt>
+        <dd>A <b>🎟 Meghívó</b> gombbal egyszer használatos linkeket készíthetsz, és bekapcsolhatod, hogy csak meghívóval lehessen belépni. Egy link azé, aki először belép vele (a nevével később vissza is jöhet), másnak nem működik, így ha kiszivárog, sem ér semmit.</dd>
+        <dt>⚡ Hálózati teszt</dt>
+        <dd>A kezdőlapon stream előtt megmérheted a feltöltésedet, és megmutatja, melyik bitrátánál hány néző fér bele.</dd>
+        <dt>🏁 Alacsony késés · 🎚 Kiegyenlítés · 🌗 Kép (nézőknél)</dt>
+        <dd><b>🏁 Alacsony késés</b>: a lehető legkisebb pufferrel játssza le a streamet (kicsit akadozóbb lehet). <b>🎚 Kiegyenlítés</b>: a halk részeket felhúzza, a hangosakat (robbanás, kiabálás) lefogja. <b>🌗 Kép</b>: fényerő, kontraszt, telítettség és élesítés – csak nálad változik, a streamerét nem érinti.</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -335,6 +348,7 @@
         <span id="liveTitle" class="liveTitle"></span>
         <span id="liveTimer" class="liveTimer">00:00</span>
         <span id="liveViewers" class="liveViewers">👁 0</span>
+        <span id="delayInfo" class="delayInfo hidden"></span>
         <span id="feedBar" class="feedBar hidden"></span>
       </div>
       <div class="videoWrap">
@@ -344,6 +358,7 @@
         <div id="reactLayer" class="reactLayer corner"></div>
         <div id="stats" class="stats"></div>
         <button id="zoomReset" class="zoomReset hidden" type="button" title="Nagyítás vissza (0)"></button>
+        <div id="vfxPanel" class="vfxPanel hidden"></div>
         <div id="pauseBadge" class="pauseBadge hidden">⏸ SZÜNET – a nézők a „Mindjárt jövök” képet látják, hang nélkül</div>
       </div>
       <div class="bar">
@@ -358,6 +373,23 @@
           <label>FPS
             <select id="liveFps"></select>
           </label>
+          <button id="srcBtn" title="Másik ablak / képernyő választása a stream leállítása nélkül">🔄 Forrás</button>
+          <button id="cropBtn" title="Csak a kép egy részét küldi (pl. ultrawide monitor közepe)">✂️ Vágás</button>
+          <label title="Stream snipe ellen: a nézők ennyivel később látják és hallják a streamet">⏳
+            <select id="delaySel">
+              <option value="0">Élő</option>
+              <option value="5">5 mp késés</option>
+              <option value="15">15 mp késés</option>
+              <option value="30">30 mp késés</option>
+              <option value="60">1 perc késés</option>
+              <option value="120">2 perc késés</option>
+              <option value="300">5 perc késés</option>
+              <option value="420">7 perc késés</option>
+              <option value="600">10 perc késés</option>
+              <option value="900">15 perc késés</option>
+            </select>
+          </label>
+          <button id="inviteBtn" title="Egyszer használatos meghívó linkek">🎟 Meghívó</button>
           <button id="monitorBtn" title="Belehallgatás: azt hallod, amit a nézők (fejhallgatóval használd)">🎧</button>
           <button id="autoQBtn" title="Automatikus minőség: ha a nézőknél akad a kép, magától lejjebb veszi a bitrátát, ha javul, visszaemeli">📶 Auto</button>
           <span id="outVolBox" class="outVol" title="Mennyire hangosan halljak a nézők a játék/rendszer hangját (kattints a %-ra: vissza 100%-ra)">🎵<input type="range" id="outVol" min="0" max="200" step="5" value="100"><span id="outVolLabel" class="volLabel">100%</span></span>
@@ -381,6 +413,9 @@
           <button class="snapBtn" title="A mostani képkocka elküldése a chatbe („nézd ezt!”)">🖼 Chatbe</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="camHideBtn" class="hidden" title="A streamer kamerájának elrejtése">📷 Kamera elrejtése</button>
+          <button id="lowLatBtn" title="A kép a lehető leghamarabb jelenik meg (néha kimaradhat egy-egy képkocka)">🏁 Alacsony késés</button>
+          <button id="compBtn" title="A halk részek (beszéd) hangosabbak, a hangos részek (robbanás) halkabbak">🎚 Kiegyenlítés</button>
+          <button id="vfxBtn" title="Fényerő, kontraszt, telítettség, élesítés – csak nálad">🌗 Kép</button>
           <button id="coBtn" title="A te képernyődet is látják a többiek">📺 Én is streamelek</button>
           <label class="check"><input type="checkbox" id="showStats" checked> Statisztika</label>
         </div>
@@ -400,6 +435,10 @@
     </aside>
   </section>
 
+  <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+    <filter id="sharpen1"><feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -0.35 0 -0.35 2.4 -0.35 0 -0.35 0"/></filter>
+    <filter id="sharpen2"><feConvolveMatrix order="3" preserveAlpha="true" kernelMatrix="0 -1 0 -1 5 -1 0 -1 0"/></filter>
+  </svg>
   <div id="modal" class="modal hidden"><div class="modalBox"><button class="modalClose" type="button" title="Bezárás (Esc)">✕</button><div id="modalBody"></div></div></div>
   <div id="toast" class="toast hidden"></div>
   <script src="app.js"></script>

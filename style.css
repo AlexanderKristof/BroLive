@@ -144,6 +144,30 @@ kbd { display: inline-block; min-width: 24px; text-align: center; padding: 2px 7
 .friends li.live .fsub { color: var(--text); }
 .friends li .fdel { padding: 0 6px; background: transparent; border-color: transparent; color: var(--muted); }
 #autoQBtn.on, #monitorBtn.on { border-color: #30c552; color: #30c552; }
+.feeds video { filter: var(--vfx, none); }
+#cropBtn.on, #inviteBtn.on, #lowLatBtn.on, #compBtn.on, #vfxBtn.on { border-color: #30c552; color: #30c552; }
+.delayInfo { font-size: 12px; color: #f5a623; border: 1px solid rgba(245,166,35,.5); border-radius: 4px; padding: 1px 6px; }
+.netTest { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.netTest .hint { flex: 1; min-width: 200px; }
+.cropWrap { display: flex; justify-content: center; margin: 8px 0; }
+.cropCanvas { max-width: 100%; border-radius: 6px; cursor: crosshair; touch-action: none; }
+.cropPresets { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 12px; }
+.invList { list-style: none; padding: 0; margin: 12px 0 0; display: flex; flex-direction: column; gap: 6px; }
+.invList li { display: flex; align-items: center; gap: 8px; background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; }
+.invList li code { font: 600 13px ui-monospace, Consolas, monospace; }
+.invList li .free { color: #30c552; font-size: 13px; flex: 1; }
+.invList li .used { color: var(--muted); font-size: 13px; flex: 1; }
+.invList li button { padding: 2px 8px; }
+.vfxPanel { position: absolute; left: 10px; bottom: 10px; z-index: 5; background: rgba(20,20,28,.92); color: #fff; border: 1px solid rgba(255,255,255,.2); border-radius: 10px; padding: 10px 12px; display: flex; flex-direction: column; gap: 6px; width: 320px; max-width: calc(100% - 20px); }
+.vfxRow { display: flex; flex-direction: row; align-items: center; gap: 8px; color: #fff; font-size: 13px; }
+.vfxRow > span:first-child { width: 96px; flex: none; }
+.vfxRow input { flex: 1; padding: 0; accent-color: var(--accent); }
+.vfxRow .vfxVal { width: 42px; text-align: right; color: #bbb; }
+.vfxRow button { padding: 2px 8px; font-size: 12px; }
+.vfxRow button.active { background: var(--accent); border-color: var(--accent); color: #fff; }
+.vfxFoot { display: flex; align-items: center; gap: 6px; }
+.vfxFoot .hint { flex: 1; color: #aaa; font-size: 11px; }
+.vfxFoot button { padding: 3px 8px; font-size: 12px; }
 .viewers li .kick { margin-left: auto; padding: 0 6px; font-size: 12px; line-height: 18px; background: transparent; color: var(--danger); border-color: transparent; }
 .viewers li .kick:hover { border-color: var(--danger); }
 .qdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #666; box-shadow: 0 0 0 2px rgba(0,0,0,.15); }
