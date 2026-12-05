@@ -126,6 +126,24 @@ kbd { display: inline-block; min-width: 24px; text-align: center; padding: 2px 7
 .sumTile { background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; display: flex; flex-direction: column; align-items: center; gap: 2px; }
 .sumTile b { font-size: 22px; font-variant-numeric: tabular-nums; }
 .sumTile span { color: var(--muted); font-size: 12px; }
+.feed { overflow: hidden; }
+.feed video { transform-origin: 0 0; touch-action: pan-y; }
+.feed video.zoomed { touch-action: none; cursor: grab; }
+.feed video.zoomed.dragging { cursor: grabbing; }
+.zoomReset { position: absolute; right: 10px; top: 10px; z-index: 4; padding: 4px 10px; font-size: 13px; background: rgba(0,0,0,.65); color: #fff; border-color: rgba(255,255,255,.3); }
+.friends { border-top: 1px solid var(--border); padding-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+.friendsHead { display: flex; align-items: center; justify-content: space-between; }
+.friends ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.friends li { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; background: var(--panel2); border: 1px solid var(--border); cursor: pointer; }
+.friends li:hover { border-color: var(--accent); }
+.friends li .fdot { width: 9px; height: 9px; border-radius: 50%; background: #666; flex: none; }
+.friends li.live .fdot { background: #e5484d; box-shadow: 0 0 0 3px rgba(229,72,77,.25); }
+.friends li .fmain { display: flex; flex-direction: column; min-width: 0; flex: 1; }
+.friends li .fname { font-weight: 600; }
+.friends li .fsub { color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.friends li.live .fsub { color: var(--text); }
+.friends li .fdel { padding: 0 6px; background: transparent; border-color: transparent; color: var(--muted); }
+#autoQBtn.on, #monitorBtn.on { border-color: #30c552; color: #30c552; }
 .viewers li .kick { margin-left: auto; padding: 0 6px; font-size: 12px; line-height: 18px; background: transparent; color: var(--danger); border-color: transparent; }
 .viewers li .kick:hover { border-color: var(--danger); }
 .qdot { width: 9px; height: 9px; border-radius: 50%; flex: none; background: #666; box-shadow: 0 0 0 2px rgba(0,0,0,.15); }

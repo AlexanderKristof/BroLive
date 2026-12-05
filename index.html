@@ -146,7 +146,12 @@
         <label>Szoba kód <input id="joinCode" maxlength="12" placeholder="pl. k7m2xq"></label>
         <button id="goJoinBtn">Tovább</button>
         <p class="hint">A streamer a stream indítása után egy kódot és egy linket kap. Ha linket kaptál, csak nyisd meg, ide nem kell semmit beírni.</p>
-        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő, 1–8 = emoji reakció, P = képernyőkép.</p>
+        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő, Ctrl + görgő = nagyítás, 1–8 = emoji reakció, P = képernyőkép.</p>
+        <div id="friends" class="friends hidden">
+          <div class="friendsHead"><b>🧑‍🤝‍🧑 Korábbi szobák</b><button id="notifyBtn" type="button" class="iconBtn" title="Értesítés, ha valaki élő lesz"></button></div>
+          <ul id="friendList"></ul>
+          <p class="hint">Amíg ez a lap nyitva van, 30 mp-enként megnézi, ki élő. Ha az értesítés be van kapcsolva, szól is.</p>
+        </div>
       </div>
     </div>
 
@@ -253,6 +258,18 @@
         <dd>A 🖼 Chatbe gomb a mostani képkockát elküldi a chatbe („nézd ezt!”). Rákattintva nagyban megnyílik. 10 másodpercenként egy küldhető.</dd>
         <dt>📋 Összefoglaló</dt>
         <dd>A stream leállításakor a streamer kap egy összesítőt: meddig ment, hányan nézték, hány üzenet, reakció, klip és kép volt, és melyik volt a kedvenc emoji.</dd>
+        <dt>🔍 Nagyítás</dt>
+        <dd>A képen <b>Ctrl + görgő</b> (laptopon két ujjas csippentés, telefonon két ujj) ránagyít oda, ahol az egér van, akár 8×-osra – pl. a minimapra vagy apró szövegre. Nagyítva egérrel húzható a kép. A jobb felső <b>🔍 vissza</b> gomb vagy a <b>0</b> billentyű visszaállítja.</dd>
+        <dt>🧑‍🤝‍🧑 Korábbi szobák</dt>
+        <dd>A kezdőlapon, a „Nézek” résznél ott vannak a szobák, ahol már jártál. 30 mp-enként megnézi, ki élő (🔴), egy kattintással beléphetsz, a ✕ törli a listából.</dd>
+        <dt>🔔 Értesítés</dt>
+        <dd>A korábbi szobák melletti 🔔 gombbal, vagy a várószobában bekapcsolhatod, hogy a böngésző szóljon, amikor valaki élő lesz – akkor is, ha épp másik lapon vagy. (Ehhez az oldalnak nyitva kell lennie valamelyik lapon.)</dd>
+        <dt>🎲 Chat parancsok</dt>
+        <dd><b>/dobás</b> (1–100, vagy pl. <b>/dobás 6</b>), <b>/érme</b> (fej vagy írás), <b>/választ pizza | burger | gyros</b>. Az eredményt a streamer gépe sorsolja és mindenki ugyanazt látja, így nem lehet csalni.</dd>
+        <dt>📶 Automatikus minőség</dt>
+        <dd>A streamer <b>📶 Auto</b> gombjával bekapcsolható. Ha a közvetlen nézők legalább felénél csomagvesztés van, egy fokkal lejjebb veszi a bitrátát; ha 30 mp-ig mindenkinél tiszta, visszaemeli – de legfeljebb arra, amit te állítottál be. Minden változást kiír a chatbe (csak neked).</dd>
+        <dt>🎧 Belehallgatás</dt>
+        <dd>A streamer 🎧 gombjával meghallgathatod, mi megy ki a nézőknek (a 🎵 hangerővel együtt). Így ellenőrizheted, hogy tényleg csak a játék hangja megy-e. Fejhallgatóval használd!</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -326,6 +343,7 @@
         <div id="overlay" class="overlay">Kapcsolódás…</div>
         <div id="reactLayer" class="reactLayer corner"></div>
         <div id="stats" class="stats"></div>
+        <button id="zoomReset" class="zoomReset hidden" type="button" title="Nagyítás vissza (0)"></button>
         <div id="pauseBadge" class="pauseBadge hidden">⏸ SZÜNET – a nézők a „Mindjárt jövök” képet látják, hang nélkül</div>
       </div>
       <div class="bar">
@@ -340,6 +358,8 @@
           <label>FPS
             <select id="liveFps"></select>
           </label>
+          <button id="monitorBtn" title="Belehallgatás: azt hallod, amit a nézők (fejhallgatóval használd)">🎧</button>
+          <button id="autoQBtn" title="Automatikus minőség: ha a nézőknél akad a kép, magától lejjebb veszi a bitrátát, ha javul, visszaemeli">📶 Auto</button>
           <span id="outVolBox" class="outVol" title="Mennyire hangosan halljak a nézők a játék/rendszer hangját (kattints a %-ra: vissza 100%-ra)">🎵<input type="range" id="outVol" min="0" max="200" step="5" value="100"><span id="outVolLabel" class="volLabel">100%</span></span>
           <button id="camBtn" title="Webkamera kis ablakban a kép sarkában">📷 Kamera</button>
           <button id="pauseBtn" title="Szünet: a nézők a „Mindjárt jövök” képet látják, hang nincs (B)">⏸ Szünet</button>

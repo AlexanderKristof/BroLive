@@ -763,6 +763,9 @@ async function startHost() {
   startLiveTimer(host.startedAt);
   fillSelect($('#liveBitrate'), BITRATES, host.bitrate, ' Mbps');
   fillSelect($('#liveFps'), FPS_LIST, host.fps, '');
+  autoQ.max = host.bitrate;
+  autoQ.goodSince = 0;
+  updateAutoQBtn();
   $('#outVolBox').classList.toggle('hidden', !host.stream.getAudioTracks().length);
   setOutVol(outVol.level);
   renderViewers([], true);
@@ -962,6 +965,7 @@ function hostOnData(peerId, msg) {
       return;
     }
     v.lastChat = Date.now();
+    if (text.startsWith('/')) { runCommand(v.name, text, (t) => v.conn.open && v.conn.send({ type: 'sys', text: t })); return; }
     host.sum.msgs++;
     const mention = isMention(text);
     if (!isMuted(v.name)) playSound(mention ? 'mention' : 'chat');
@@ -1079,6 +1083,7 @@ function stopHost() {
   stopClip();
   host.stream.getTracks().forEach((t) => t.stop());
   stopOutGain();
+  stopMonitor();
   host.stream = null;
   if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
   stopAppAudio();
@@ -1146,9 +1151,15 @@ function forScreenCalls(fn) {
     if (c && c.peerConnection) fn(c.peerConnection);
   }
 }
-$('#liveBitrate').addEventListener('change', (e) => {
-  host.bitrate = +e.target.value;
+function setHostBitrate(b) {
+  host.bitrate = b;
+  $('#liveBitrate').value = b;
   forScreenCalls((pc) => applySenderParams(pc));
+}
+$('#liveBitrate').addEventListener('change', (e) => {
+  setHostBitrate(+e.target.value);
+  autoQ.max = host.bitrate; // kézi beállítás = ez a felső határ az automatikának
+  autoQ.goodSince = 0;
   toast(`Bitráta: ${host.bitrate} Mbps / néző`);
 });
 $('#liveFps').addEventListener('change', async (e) => {
@@ -1670,8 +1681,10 @@ function setFeedStream(feed, stream, call) {
     video.playsInline = true;
     video.addEventListener('dblclick', () => $('#fsBtn').click());
     video.addEventListener('click', () => {
+      if (zoomDragged) { zoomDragged = false; return; }
       if (layout === 'grid') { selectedFeed = feed.id; userPicked = true; layout = 'single'; renderLayout(); }
     });
+    initZoom(video);
     const label = document.createElement('span');
     label.className = 'feedLabel';
     wrap.append(video, label);
@@ -1811,6 +1824,7 @@ function renderLayout() {
     bar.append(g);
   }
   applyVolume();
+  updateZoomBtn();
 }
 
 function updatePip() {
@@ -1946,6 +1960,7 @@ function setOverlay(text) {
 // Ha még nem élő (várószoba), 4 mp-enként újra megnézzük.
 function probeRoom() {
   clearTimeout(viewer.probeTimer);
+  if (!viewer.code) return;
   if (viewer.state !== 'idle' && viewer.state !== 'waiting') return;
   const peer = viewerPeer();
   if (peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch {} }
@@ -1978,6 +1993,7 @@ function onRoomInfo(info) {
     unlockSound();
     playSound('live');
     toast('🔴 Elindult a stream!');
+    notify('🔴 ' + (info.title || info.host + ' streamje') + ' elindult', 'Kattints, és lépj be!');
   }
   // a nézők száma, cím frissüljön, amíg a belépésnél áll
   clearTimeout(viewer.probeTimer);
@@ -2011,6 +2027,14 @@ function renderRoomWaiting() {
   const d = document.createElement('div');
   d.textContent = 'Lépj be nyugodtan: megvárjuk, és automatikusan bejutsz, amint a streamer elindítja. (Ha rossz a kód, kérd el újra.)';
   el.append(t, d);
+  if (canNotify() && Notification.permission !== 'granted') {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = '🔔 Szólj, ha elindul (akkor is, ha másik lapon vagyok)';
+    b.style.marginTop = '8px';
+    b.addEventListener('click', async () => { await askNotify(); renderRoomWaiting(); });
+    el.append(b);
+  }
 }
 
 function startViewer() {
@@ -2105,6 +2129,8 @@ function viewerOnData(msg) {
     case 'hello':
       clearTimeout(viewer.retryTimer);
       if (viewer.state === 'reconnecting' || viewer.waited) playSound('live');
+      if (viewer.waited) notify('🔴 ' + (msg.title || msg.host + ' streamje') + ' elindult', 'Bent vagy, már megy a kép.');
+      rememberRoom(viewer.code, msg.host, msg.title);
       if (viewer.state === 'reconnecting') addChat(null, '✅ Visszacsatlakoztál.');
       viewer.state = 'live';
       viewer.waited = false;
@@ -2447,6 +2473,7 @@ $('#volume').addEventListener('input', (e) => setVolume(+e.target.value));
 $('#muteBtn').addEventListener('click', toggleMute);
 // görgővel a videó fölött (teljes képernyőn is működik)
 $('.videoWrap').addEventListener('wheel', (e) => {
+  if (e.ctrlKey) { e.preventDefault(); zoomWheel(e); return; }
   if (host.stream) return;
   e.preventDefault();
   setVolume(vol.level + (e.deltaY < 0 ? 5 : -5));
@@ -2720,6 +2747,309 @@ function showSummary(s) {
   });
 }
 
+// ---------- NAGYÍTÁS (Ctrl + görgő, két ujj, húzás; 0 = vissza) ----------
+let zoomDragged = false;
+function zoomOf(v) { return v._zoom || (v._zoom = { s: 1, x: 0, y: 0 }); }
+function applyZoom(v) {
+  const z = zoomOf(v);
+  const w = v.clientWidth;
+  const h = v.clientHeight;
+  // ne lehessen a képet kihúzni a keretből
+  z.x = Math.min(0, Math.max(w - w * z.s, z.x));
+  z.y = Math.min(0, Math.max(h - h * z.s, z.y));
+  v.style.transform = z.s > 1.001 ? `translate(${z.x}px, ${z.y}px) scale(${z.s})` : '';
+  v.classList.toggle('zoomed', z.s > 1.001);
+  if (v === mainVideo()) updateZoomBtn();
+}
+function zoomAt(v, px, py, factor) {
+  const z = zoomOf(v);
+  const s = Math.min(8, Math.max(1, z.s * factor));
+  z.x = px - (px - z.x) * (s / z.s);
+  z.y = py - (py - z.y) * (s / z.s);
+  z.s = s;
+  if (s === 1) { z.x = 0; z.y = 0; }
+  applyZoom(v);
+}
+function resetZoom(v) {
+  if (!v) return;
+  const z = zoomOf(v);
+  z.s = 1; z.x = 0; z.y = 0;
+  applyZoom(v);
+}
+function updateZoomBtn() {
+  const v = mainVideo();
+  const s = v ? zoomOf(v).s : 1;
+  const b = $('#zoomReset');
+  b.classList.toggle('hidden', s <= 1.001);
+  b.textContent = `🔍 ${s.toFixed(1)}× · vissza`;
+}
+function zoomWheel(e) {
+  const v = e.target instanceof HTMLVideoElement ? e.target : mainVideo();
+  if (!v) return;
+  const r = v.getBoundingClientRect();
+  zoomAt(v, e.clientX - r.left, e.clientY - r.top, e.deltaY < 0 ? 1.15 : 1 / 1.15);
+}
+function initZoom(v) {
+  const pts = new Map();
+  let last = null; // { x, y, dist }
+  const center = () => {
+    const a = [...pts.values()];
+    const r = v.getBoundingClientRect();
+    const x = a.reduce((t, p) => t + p.x, 0) / a.length - r.left;
+    const y = a.reduce((t, p) => t + p.y, 0) / a.length - r.top;
+    const dist = a.length > 1 ? Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y) : 0;
+    return { x, y, dist };
+  };
+  v.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'mouse' && (e.button !== 0 || zoomOf(v).s <= 1.001)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    last = center();
+    zoomDragged = false;
+    if (pts.size === 1 && zoomOf(v).s > 1.001) { try { v.setPointerCapture(e.pointerId); } catch {} }
+  });
+  v.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    const c = center();
+    const z = zoomOf(v);
+    if (pts.size >= 2 && last && last.dist > 0) {
+      e.preventDefault();
+      z.x += c.x - last.x;
+      z.y += c.y - last.y;
+      zoomAt(v, c.x, c.y, c.dist / last.dist);
+      zoomDragged = true;
+    } else if (pts.size === 1 && z.s > 1.001 && last) {
+      z.x += c.x - last.x;
+      z.y += c.y - last.y;
+      if (Math.abs(c.x - last.x) + Math.abs(c.y - last.y) > 1) zoomDragged = true;
+      v.classList.add('dragging');
+      applyZoom(v);
+    }
+    last = c;
+  });
+  const up = (e) => {
+    pts.delete(e.pointerId);
+    last = pts.size ? center() : null;
+    v.classList.remove('dragging');
+  };
+  v.addEventListener('pointerup', up);
+  v.addEventListener('pointercancel', up);
+  window.addEventListener('resize', () => applyZoom(v));
+}
+$('#zoomReset').addEventListener('click', () => resetZoom(mainVideo()));
+document.addEventListener('keydown', (e) => {
+  if ($('#live').classList.contains('hidden') || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+  if (e.key === '0') resetZoom(mainVideo());
+});
+
+// ---------- ÉRTESÍTÉS, HA ÉLŐ LESZ ----------
+function canNotify() { return 'Notification' in window && window.isSecureContext; }
+async function askNotify() {
+  if (!canNotify()) { toast('Ez a böngésző nem tud értesítést küldeni.'); return false; }
+  const p = await Notification.requestPermission();
+  localStorage.setItem('hl-notify', p === 'granted' ? '1' : '0');
+  toast(p === 'granted' ? '🔔 Értesítés bekapcsolva' : 'Az értesítést a böngésző nem engedte (a címsor melletti lakatnál engedélyezhető).');
+  updateNotifyBtn();
+  return p === 'granted';
+}
+function notifyOn() { return canNotify() && Notification.permission === 'granted' && localStorage.getItem('hl-notify') !== '0'; }
+function notify(title, body, url) {
+  if (!notifyOn() || !document.hidden) return;
+  try {
+    const n = new Notification(title, { body, tag: 'brolive-' + title, icon: undefined });
+    n.onclick = () => { window.focus(); if (url) location.href = url; n.close(); };
+  } catch {}
+}
+function updateNotifyBtn() {
+  const b = $('#notifyBtn');
+  if (!canNotify()) { b.classList.add('hidden'); return; }
+  b.textContent = notifyOn() ? '🔔' : '🔕';
+  b.title = notifyOn() ? 'Értesítés bekapcsolva: szól, ha valaki élő lesz (kattints a kikapcsoláshoz)' : 'Értesítés, ha valaki élő lesz (kattints a bekapcsoláshoz)';
+}
+$('#notifyBtn').addEventListener('click', async () => {
+  if (notifyOn()) { localStorage.setItem('hl-notify', '0'); updateNotifyBtn(); toast('Értesítés kikapcsolva'); }
+  else await askNotify();
+});
+
+// ---------- BARÁTLISTA: korábban meglátogatott szobák, ki élő most ----------
+const FRIENDS_MAX = 12;
+function loadRooms() {
+  try { return JSON.parse(localStorage.getItem('hl-rooms') || '[]').filter((r) => r && /^[a-z0-9]{4,12}$/.test(r.code)); } catch { return []; }
+}
+function rememberRoom(code, hostName, title) {
+  if (!code) return;
+  const list = loadRooms().filter((r) => r.code !== code);
+  list.unshift({ code, host: hostName || '?', title: title || '', t: Date.now() });
+  localStorage.setItem('hl-rooms', JSON.stringify(list.slice(0, FRIENDS_MAX)));
+}
+function forgetRoom(code) {
+  localStorage.setItem('hl-rooms', JSON.stringify(loadRooms().filter((r) => r.code !== code)));
+  friendState.delete(code);
+  renderFriends();
+}
+const friendState = new Map(); // code -> { live, info }
+let friendTimer = null;
+function renderFriends() {
+  const rooms = loadRooms().filter((r) => r.code !== myRoomCode());
+  $('#friends').classList.toggle('hidden', !rooms.length);
+  const ul = $('#friendList');
+  ul.innerHTML = '';
+  rooms.sort((a, b) => (friendState.get(b.code)?.live ? 1 : 0) - (friendState.get(a.code)?.live ? 1 : 0));
+  for (const r of rooms) {
+    const st = friendState.get(r.code);
+    const li = document.createElement('li');
+    li.classList.toggle('live', !!(st && st.live));
+    const dot = el('span', null, 'fdot');
+    const main = el('span', null, 'fmain');
+    const info = st && st.info;
+    main.append(el('span', (info && info.host) || r.host, 'fname'));
+    let sub;
+    if (!st) sub = 'ellenőrzés…';
+    else if (st.live) sub = `🔴 ÉLŐ · ${info.title || 'stream'} · 👁 ${info.viewers}` + (info.locked ? ' · 🔒' : '');
+    else sub = 'nem élő' + (r.title ? ` · legutóbb: ${r.title}` : '');
+    main.append(el('span', sub, 'fsub'));
+    const del = el('button', '✕', 'fdel');
+    del.type = 'button';
+    del.title = 'Törlés a listából';
+    del.addEventListener('click', (e) => { e.stopPropagation(); forgetRoom(r.code); });
+    li.append(dot, main, del);
+    li.title = 'Belépés: ' + r.code;
+    li.addEventListener('click', () => { location.search = '?room=' + r.code; });
+    ul.append(li);
+  }
+}
+function setFriend(code, live, info) {
+  const prev = friendState.get(code);
+  friendState.set(code, { live, info: info || (prev && prev.info) });
+  if (live && prev && !prev.live) {
+    playSound('live');
+    notify(`🔴 ${info.host} élő!`, info.title || 'Kattints a belépéshez', roomUrl(code));
+    toast(`🔴 ${info.host} élőben van!`);
+  }
+  if (live) rememberRoomInfo(code, info);
+  renderFriends();
+}
+function rememberRoomInfo(code, info) {
+  const list = loadRooms();
+  const r = list.find((x) => x.code === code);
+  if (r) { r.host = info.host || r.host; if (info.title) r.title = info.title; localStorage.setItem('hl-rooms', JSON.stringify(list)); }
+}
+function probeFriends() {
+  clearTimeout(friendTimer);
+  if ($('#home').classList.contains('hidden') || host.stream) return;
+  const rooms = loadRooms().filter((r) => r.code !== myRoomCode());
+  if (!rooms.length) return;
+  const peer = viewerPeer();
+  if (peer.disconnected && !peer.destroyed) { try { peer.reconnect(); } catch {} }
+  whenOpen(peer, () => {
+    for (const r of rooms) {
+      let done = false;
+      const c = peer.connect(PREFIX + r.code, { metadata: { probe: true } });
+      c.on('data', (msg) => {
+        if (msg && msg.type === 'info' && !done) { done = true; setFriend(r.code, true, msg); }
+      });
+      // ha nem jön válasz, nem élő (a „nincs ilyen” hibát a peer 'error' eseménye is jelzi)
+      setTimeout(() => { if (!done) { done = true; setFriend(r.code, false); try { c.close(); } catch {} } }, 8000);
+    }
+  });
+  friendTimer = setTimeout(probeFriends, 30000);
+}
+
+// ---------- CHAT PARANCSOK: a streamer gépe sorsol, így nem lehet csalni ----------
+function rand(n) {
+  const a = new Uint32Array(1);
+  crypto.getRandomValues(a);
+  return a[0] % n;
+}
+function runCommand(who, text, reply) {
+  const [cmd0, ...rest] = text.slice(1).trim().split(/\s+/);
+  const cmd = (cmd0 || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const arg = rest.join(' ').trim();
+  let out = null;
+  if (['dobas', 'roll', 'kocka', 'd'].includes(cmd)) {
+    const max = Math.min(1_000_000, Math.max(2, parseInt(arg, 10) || 100));
+    out = `🎲 ${who} dobott: ${rand(max) + 1} (1–${max})`;
+  } else if (['erme', 'coin', 'penz'].includes(cmd)) {
+    out = `🪙 ${who} feldobott egy érmét: ${rand(2) ? 'FEJ' : 'ÍRÁS'}`;
+  } else if (['valaszt', 'pick', 'valassz'].includes(cmd)) {
+    const opts = arg.split(/[|,]/).map((x) => x.trim()).filter(Boolean).slice(0, 20);
+    if (opts.length < 2) { reply('Használat: /választ pizza | burger | gyros'); return; }
+    out = `🤔 ${who} választott (${opts.join(' / ')}): ${opts[rand(opts.length)]}`;
+  } else {
+    reply('Parancsok: /dobás [max] (pl. /dobás 6), /érme, /választ pizza | burger');
+    return;
+  }
+  out = out.slice(0, 400);
+  addChat(null, out);
+  broadcast({ type: 'sys', text: out });
+}
+
+// ---------- AUTOMATIKUS MINŐSÉG ----------
+// a nézők jelentései alapján: ha a közvetlen nézők legalább felénél csomagvesztés van, egy fokkal lejjebb;
+// ha 30 mp-ig mindenkinél tiszta, egy fokkal vissza (legfeljebb a kézzel beállított értékig)
+const autoQ = { on: localStorage.getItem('hl-autoq') === '1', max: 15, goodSince: 0, lastChange: 0 };
+function updateAutoQBtn() {
+  const b = $('#autoQBtn');
+  b.classList.toggle('on', autoQ.on);
+  b.textContent = autoQ.on ? '📶 Auto: be' : '📶 Auto';
+}
+$('#autoQBtn').addEventListener('click', () => {
+  autoQ.on = !autoQ.on;
+  localStorage.setItem('hl-autoq', autoQ.on ? '1' : '0');
+  autoQ.max = Math.max(autoQ.max, host.bitrate);
+  autoQ.goodSince = 0;
+  updateAutoQBtn();
+  addChat(null, autoQ.on ? `📶 Automatikus minőség be: ha akad a kép, lejjebb veszi a bitrátát (max. ${autoQ.max} Mbps).` : '📶 Automatikus minőség ki.');
+});
+setInterval(() => {
+  if (!autoQ.on || !host.stream || host.paused) return;
+  const now = Date.now();
+  const reports = [...host.viewers.values()].filter((v) => v.source === 'host' && v.q && now - v.q.t < 10000);
+  if (!reports.length) { autoQ.goodSince = 0; return; }
+  const lossy = reports.filter((v) => v.q.loss >= 2).length;
+  const idx = BITRATES.indexOf(host.bitrate);
+  if (lossy * 2 >= reports.length) {
+    autoQ.goodSince = 0;
+    if (now - autoQ.lastChange < 10000 || idx <= 0) return;
+    const nb = BITRATES[idx - 1];
+    addChat(null, `📶 Akad a kép ${lossy} nézőnél: bitráta ${host.bitrate} → ${nb} Mbps`);
+    setHostBitrate(nb);
+    autoQ.lastChange = now;
+  } else if (lossy === 0) {
+    if (!autoQ.goodSince) autoQ.goodSince = now;
+    if (now - autoQ.goodSince < 30000 || now - autoQ.lastChange < 30000) return;
+    const nb = BITRATES[idx + 1];
+    if (!nb || nb > autoQ.max) return;
+    addChat(null, `📶 Tiszta a kapcsolat: bitráta ${host.bitrate} → ${nb} Mbps`);
+    setHostBitrate(nb);
+    autoQ.lastChange = now;
+    autoQ.goodSince = now;
+  } else {
+    autoQ.goodSince = 0;
+  }
+}, 5000);
+
+// ---------- BELEHALLGATÁS: azt hallod, amit a nézők ----------
+const monitor = { el: null };
+function stopMonitor() {
+  if (monitor.el) { monitor.el.pause(); monitor.el.srcObject = null; monitor.el = null; }
+  $('#monitorBtn').classList.remove('on');
+  $('#monitorBtn').textContent = '🎧';
+}
+$('#monitorBtn').addEventListener('click', () => {
+  if (monitor.el) { stopMonitor(); return; }
+  const t = host.stream && host.stream.getAudioTracks()[0];
+  if (!t) { toast('A streamben nincs hang.'); return; }
+  const a = new Audio();
+  a.srcObject = new MediaStream([t]);
+  a.play().catch(() => toast('Nem sikerült lejátszani.'));
+  monitor.el = a;
+  $('#monitorBtn').classList.add('on');
+  $('#monitorBtn').textContent = '🎧 Hallgatod';
+  toast('🎧 Ezt hallják a nézők (a 🎵 hangerővel együtt). Fejhallgatóval használd!');
+});
+
 // ---------- CHAT ----------
 $('#chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
@@ -2727,7 +3057,9 @@ $('#chatForm').addEventListener('submit', (e) => {
   const text = input.value.trim().slice(0, 300);
   if (!text) return;
   input.value = '';
-  if (host.stream) {
+  if (host.stream && text.startsWith('/')) {
+    runCommand('🎥 ' + host.name, text, (t) => addChat(null, t));
+  } else if (host.stream) {
     host.sum.msgs++;
     addChat(host.name, text, { host: true, self: true });
     broadcast({ type: 'chat', name: host.name, text, from: 'host', host: true });
@@ -2767,6 +3099,8 @@ if (room) {
   show('home');
 }
 renderHomeLink();
+updateNotifyBtn();
+if (!room) { renderFriends(); probeFriends(); }
 // telefonon / régi böngészőben nincs képernyőmegosztás: csak nézni lehet
 if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
   $('#startBtn').disabled = true;

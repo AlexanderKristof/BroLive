@@ -39,6 +39,11 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - AFK-jelző: 💤, ha egy néző lapja 2 perce a háttérben van
 - Képkocka küldése a chatbe, kattintásra nagyítva
 - Összefoglaló a stream végén (időtartam, nézők, üzenetek, reakciók, klipek)
+- Nagyítás a nézőnél (Ctrl + görgő / két ujj, húzható, 0 = vissza)
+- Korábbi szobák a kezdőlapon, élő jelzéssel; böngészőértesítés, ha valaki élő lesz
+- Chat parancsok: /dobás, /érme, /választ (a streamer gépe sorsol)
+- Automatikus minőség: a bitráta a nézők csomagvesztése alapján csökken és nő vissza
+- Belehallgatás: a streamer hallja, mi megy ki a nézőknek
 - Telefonról is nézhető (streamelni csak gépről lehet)
 - NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 
