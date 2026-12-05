@@ -25,6 +25,10 @@ button:hover { border-color: var(--accent); }
 button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
 button.danger { background: var(--danger); border-color: var(--danger); }
 .hint { color: var(--muted); font-size: 12px; margin: 0; }
+.appAudio { display: flex; flex-direction: column; gap: 6px; background: var(--panel2); border: 1px solid var(--border); border-radius: 8px; padding: 10px; }
+.appAudio .row { display: flex; gap: 6px; }
+.appAudio select { flex: 1; min-width: 0; background: var(--panel); }
+.appAudio a { color: #b48cff; }
 .help { margin-top: 16px; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 12px 18px; }
 .help summary { cursor: pointer; font-weight: 600; }
 .help li { margin: 4px 0; }

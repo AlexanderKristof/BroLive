@@ -64,13 +64,21 @@
           </label>
           <label>Hang
             <select id="audioSource">
+              <option value="app">🎮 Csak egy program hangja (mint OBS-ben)</option>
               <option value="system" selected>Teljes rendszerhang</option>
               <option value="none">Nincs hang</option>
               <option value="list">Hangeszköz választása… (pl. VB-Cable)</option>
             </select>
           </label>
         </div>
-        <p class="hint" id="audioHint">Tipp: ha a haverok visszahallják magukat (Discord), vagy csak a játék hangját akarod küldeni, használd a VB-Cable-t, lásd a leírást lent.</p>
+        <div id="appAudioRow" class="appAudio hidden">
+          <div id="appAudioStatus" class="hint"></div>
+          <div class="row">
+            <select id="appSelect"></select>
+            <button id="appRefresh" type="button" title="Lista frissítése">⟳</button>
+          </div>
+        </div>
+        <p class="hint" id="audioHint">Tipp: ha a haverok visszahallják magukat (hangcsevegő), válaszd a „🎮 Csak egy program hangja” opciót: így csak a játék hangja megy át.</p>
         <button id="startBtn" class="primary">Stream indítása</button>
         <p class="hint">Minden néző közvetlenül a te gépedhez csatlakozik, így a feltöltési sávszélességed kell: kb. bitráta × nézők száma.</p>
       </div>

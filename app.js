@@ -116,8 +116,165 @@ async function loadAudioDevices(askPermission) {
 $('#audioSource').addEventListener('change', (e) => {
   if (e.target.value === 'list') loadAudioDevices(true);
   else localStorage.setItem('hl-audio', e.target.value);
+  updateAppAudioUi();
 });
-if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) loadAudioDevices(false);
+
+// ---------- PROGRAM HANG (BroLive Audio segédprogram) ----------
+// A segédprogram a Windows "process loopback" funkciójával (ugyanaz, mint az OBS
+// "Alkalmazás hangrögzítés") csak a kiválasztott program hangját veszi fel,
+// és 48 kHz / 16 bit sztereó PCM-ként küldi ide WebSocketen.
+const HELPER_URL = 'ws://127.0.0.1:47800';
+const appAudio = { ws: null, ctx: null, node: null, connecting: null };
+
+function helperConnect() {
+  if (appAudio.ws && appAudio.ws.readyState === WebSocket.OPEN) return Promise.resolve(appAudio.ws);
+  if (appAudio.connecting) return appAudio.connecting;
+  appAudio.connecting = new Promise((resolve, reject) => {
+    let ws;
+    try { ws = new WebSocket(HELPER_URL); } catch (e) { appAudio.connecting = null; reject(e); return; }
+    ws.binaryType = 'arraybuffer';
+    const timer = setTimeout(() => ws.close(), 3000);
+    ws.onopen = () => { clearTimeout(timer); appAudio.ws = ws; appAudio.connecting = null; resolve(ws); };
+    ws.onerror = () => {};
+    ws.onclose = () => {
+      clearTimeout(timer);
+      if (appAudio.connecting) { appAudio.connecting = null; reject(new Error('nem fut')); }
+      if (appAudio.ws === ws) {
+        appAudio.ws = null;
+        if (host.stream && host.audioMode === 'app') {
+          addChat(null, '⚠ A BroLive Audio segédprogram bezárult, a streamben nincs hang.');
+          toast('A BroLive Audio bezárult, nincs hang a streamben.');
+        }
+      }
+    };
+  });
+  return appAudio.connecting;
+}
+
+function helperRequest(cmd, wantType) {
+  return helperConnect().then((ws) => new Promise((resolve, reject) => {
+    const onMsg = (e) => {
+      if (typeof e.data !== 'string') return;
+      const msg = JSON.parse(e.data);
+      if (msg.type === wantType || msg.type === 'error') {
+        ws.removeEventListener('message', onMsg);
+        clearTimeout(timer);
+        if (msg.type === 'error') reject(new Error(msg.msg)); else resolve(msg);
+      }
+    };
+    const timer = setTimeout(() => { ws.removeEventListener('message', onMsg); reject(new Error('nem válaszol')); }, 6000);
+    ws.addEventListener('message', onMsg);
+    ws.send(cmd);
+  }));
+}
+
+async function refreshAppList() {
+  const status = $('#appAudioStatus');
+  const sel = $('#appSelect');
+  try {
+    const msg = await helperRequest('list', 'list');
+    const saved = localStorage.getItem('hl-app');
+    const keep = sel.value ? sel.options[sel.selectedIndex].dataset.name : saved;
+    sel.innerHTML = '';
+    for (const p of msg.programs) {
+      const o = document.createElement('option');
+      o.value = p.pid;
+      o.dataset.name = p.name;
+      o.textContent = `${p.name} – ${p.title}`.slice(0, 90);
+      sel.append(o);
+    }
+    const match = [...sel.options].find((o) => o.dataset.name === keep);
+    if (match) sel.value = match.value;
+    status.innerHTML = '✅ BroLive Audio fut. Válaszd ki a játékot (előbb indítsd el):';
+    sel.parentElement.classList.remove('hidden');
+  } catch {
+    sel.parentElement.classList.add('hidden');
+    status.innerHTML =
+      'Ehhez kell egy kis segédprogram, ami a háttérben fut (mint az OBS hangrögzítése). ' +
+      '<a href="BroLiveAudio.exe" download>BroLiveAudio.exe letöltése</a>, indítsd el, majd ' +
+      '<a href="#" id="appRetry">kattints ide</a>. Ha a böngésző rákérdez, engedélyezd a hozzáférést a gépen futó alkalmazásokhoz.';
+    const retry = $('#appRetry');
+    if (retry) retry.addEventListener('click', (e) => { e.preventDefault(); refreshAppList(); });
+  }
+}
+
+function updateAppAudioUi() {
+  const on = $('#audioSource').value === 'app';
+  $('#appAudioRow').classList.toggle('hidden', !on);
+  $('#audioHint').classList.toggle('hidden', on);
+  if (on) {
+    $('#appAudioStatus').textContent = 'Kapcsolódás a BroLive Audio-hoz…';
+    refreshAppList();
+  }
+}
+$('#appRefresh').addEventListener('click', refreshAppList);
+$('#appSelect').addEventListener('change', (e) => {
+  const o = e.target.options[e.target.selectedIndex];
+  if (o) localStorage.setItem('hl-app', o.dataset.name);
+});
+
+const WORKLET_SRC = `
+class PcmPlayer extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this.len = 48000 * 2 * 2;            // 2 mp sztereó puffer
+    this.buf = new Float32Array(this.len);
+    this.r = 0; this.w = 0; this.n = 0; this.playing = false;
+    this.port.onmessage = (e) => {
+      const s = new Int16Array(e.data);
+      for (let i = 0; i < s.length; i++) { this.buf[this.w] = s[i] / 32768; this.w = (this.w + 1) % this.len; }
+      this.n = Math.min(this.n + s.length, this.len);
+      // ha túl sok gyűlt össze (késés), dobjuk el a régit, hogy ne csússzon el a hang a képtől
+      if (this.n > 48000 * 2 * 0.2) {
+        const drop = Math.floor((this.n - 48000 * 2 * 0.05) / 2) * 2;
+        this.r = (this.r + drop) % this.len; this.n -= drop;
+      }
+    };
+  }
+  process(inputs, outputs) {
+    const L = outputs[0][0], R = outputs[0][1] || outputs[0][0];
+    if (!this.playing) { if (this.n < 48000 * 2 * 0.03) return true; this.playing = true; }
+    for (let i = 0; i < L.length; i++) {
+      if (this.n >= 2) {
+        L[i] = this.buf[this.r]; R[i] = this.buf[(this.r + 1) % this.len];
+        this.r = (this.r + 2) % this.len; this.n -= 2;
+      } else { L[i] = 0; R[i] = 0; this.playing = false; }
+    }
+    return true;
+  }
+}
+registerProcessor('pcm-player', PcmPlayer);`;
+
+async function startAppAudio(pid) {
+  const ws = await helperConnect();
+  const ctx = new AudioContext({ sampleRate: 48000, latencyHint: 'interactive' });
+  const url = URL.createObjectURL(new Blob([WORKLET_SRC], { type: 'text/javascript' }));
+  await ctx.audioWorklet.addModule(url);
+  URL.revokeObjectURL(url);
+  const node = new AudioWorkletNode(ctx, 'pcm-player', { numberOfInputs: 0, outputChannelCount: [2] });
+  const dest = ctx.createMediaStreamDestination();
+  dest.channelCount = 2;
+  node.connect(dest);
+  appAudio.onData = (e) => { if (typeof e.data !== 'string') node.port.postMessage(e.data, [e.data]); };
+  ws.addEventListener('message', appAudio.onData);
+  await helperRequest('capture:' + pid, 'started');
+  await ctx.resume();
+  appAudio.ctx = ctx;
+  appAudio.node = node;
+  return dest.stream.getAudioTracks()[0];
+}
+
+function stopAppAudio() {
+  if (appAudio.ws && appAudio.onData) appAudio.ws.removeEventListener('message', appAudio.onData);
+  appAudio.onData = null;
+  if (appAudio.ws && appAudio.ws.readyState === WebSocket.OPEN) appAudio.ws.send('stop');
+  if (appAudio.ctx) appAudio.ctx.close().catch(() => {});
+  appAudio.ctx = null;
+  appAudio.node = null;
+}
+
+if (navigator.mediaDevices && navigator.mediaDevices.enumerateDevices) loadAudioDevices(false).then(updateAppAudioUi);
+else updateAppAudioUi();
 
 // ---------- STREAMER ----------
 const host = {
@@ -238,7 +395,20 @@ async function startHost() {
 
   // külön hangeszköz (pl. VB-Cable) – a képernyőválasztó előtt kérjük, hogy ne vesszen el a kattintás
   let deviceAudio = null;
-  if (audioSource !== 'system' && audioSource !== 'none' && audioSource !== 'list') {
+  host.audioMode = audioSource;
+  if (audioSource === 'app') {
+    const pid = $('#appSelect').value;
+    if (!pid) { toast('Előbb indítsd el a BroLive Audio-t, és válaszd ki a játékot.'); return; }
+    try {
+      const track = await startAppAudio(pid);
+      deviceAudio = new MediaStream([track]);
+    } catch (e) {
+      stopAppAudio();
+      toast('Program hang hiba: ' + e.message);
+      refreshAppList();
+      return;
+    }
+  } else if (audioSource !== 'system' && audioSource !== 'none' && audioSource !== 'list') {
     try {
       deviceAudio = await navigator.mediaDevices.getUserMedia({ audio: { ...cleanAudio, deviceId: { exact: audioSource } } });
     } catch (e) {
@@ -258,6 +428,7 @@ async function startHost() {
     });
   } catch (e) {
     if (deviceAudio) deviceAudio.getTracks().forEach((t) => t.stop());
+    stopAppAudio();
     toast('Képernyőmegosztás megszakítva.');
     return;
   }
@@ -371,6 +542,7 @@ function stopHost() {
   }, 300);
   host.stream.getTracks().forEach((t) => t.stop());
   host.stream = null;
+  stopAppAudio();
   $('#video').srcObject = null;
   $('#overlay').textContent = 'A stream véget ért.';
   $('#overlay').classList.remove('hidden');
