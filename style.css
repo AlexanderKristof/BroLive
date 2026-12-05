@@ -40,6 +40,9 @@ video { width: 100%; height: 100%; object-fit: contain; display: block; backgrou
 .bar > div { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .bar label { flex-direction: row; align-items: center; }
 #shareLink { width: 260px; }
+#volume { width: 140px; padding: 0; accent-color: var(--accent); }
+.volLabel { width: 42px; color: var(--muted); font-size: 13px; }
+#muteBtn { width: 44px; }
 .roomCode { font: 700 20px/1 ui-monospace, Consolas, monospace; letter-spacing: 3px; color: #fff; background: var(--accent); padding: 6px 10px; border-radius: 6px; cursor: pointer; user-select: all; }
 
 .side { width: 320px; display: flex; flex-direction: column; background: var(--panel); border-left: 1px solid var(--border); }

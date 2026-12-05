@@ -123,7 +123,9 @@
           <button id="stopBtn" class="danger">Stream leállítása</button>
         </div>
         <div id="viewerBar" class="hidden">
-          <button id="unmuteBtn" class="hidden">🔊 Hang bekapcsolása</button>
+          <button id="muteBtn" title="Némítás (M)">🔊</button>
+          <input type="range" id="volume" min="0" max="100" value="100" title="Hangerő">
+          <span id="volumeLabel" class="volLabel">100%</span>
           <button id="fsBtn">⛶ Teljes képernyő</button>
           <label class="check"><input type="checkbox" id="showStats" checked> Statisztika</label>
         </div>

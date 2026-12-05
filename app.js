@@ -476,14 +476,16 @@ function startViewer() {
     call.on('stream', async (stream) => {
       const v = $('#video');
       v.srcObject = stream;
-      v.muted = false;
+      applyVolume();
       $('#overlay').classList.add('hidden');
       try {
         await v.play();
       } catch {
+        // a böngésző nem engedte hanggal indítani: némítva indul, egy kattintás a hangszóróra
         v.muted = true;
         v.play().catch(() => {});
-        $('#unmuteBtn').classList.remove('hidden');
+        updateVolumeUi();
+        toast('Kattints a 🔇 gombra a hang bekapcsolásához.');
       }
       startViewerStats(call.peerConnection);
     });
@@ -536,12 +538,61 @@ $('#goJoinBtn').addEventListener('click', () => {
   if (code) location.search = '?room=' + encodeURIComponent(code);
 });
 $('#joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#goJoinBtn').click(); });
-$('#unmuteBtn').addEventListener('click', () => {
+// hangerő (a néző saját hangereje, megjegyezzük)
+const vol = {
+  level: localStorage.getItem('hl-volume') != null ? +localStorage.getItem('hl-volume') : 100,
+  muted: localStorage.getItem('hl-muted') === '1',
+};
+function updateVolumeUi() {
   const v = $('#video');
-  v.muted = false;
-  v.play();
-  $('#unmuteBtn').classList.add('hidden');
+  const muted = v.muted || vol.level === 0;
+  $('#volume').value = vol.level;
+  $('#volumeLabel').textContent = muted ? 'néma' : vol.level + '%';
+  $('#muteBtn').textContent = muted ? '🔇' : vol.level < 40 ? '🔈' : vol.level < 75 ? '🔉' : '🔊';
+}
+function applyVolume() {
+  if (host.stream) return; // a streamer saját előnézete mindig néma
+  const v = $('#video');
+  v.volume = vol.level / 100;
+  v.muted = vol.muted;
+  localStorage.setItem('hl-volume', vol.level);
+  localStorage.setItem('hl-muted', vol.muted ? '1' : '0');
+  updateVolumeUi();
+}
+function setVolume(level) {
+  vol.level = Math.max(0, Math.min(100, Math.round(level)));
+  if (vol.level > 0) vol.muted = false;
+  applyVolume();
+  $('#video').play().catch(() => {});
+}
+function toggleMute() {
+  const v = $('#video');
+  if (v.muted || vol.muted) {
+    vol.muted = false;
+    if (vol.level === 0) vol.level = 50;
+  } else {
+    vol.muted = true;
+  }
+  applyVolume();
+  v.play().catch(() => {});
+}
+$('#volume').addEventListener('input', (e) => setVolume(+e.target.value));
+$('#muteBtn').addEventListener('click', toggleMute);
+// görgővel a videó fölött (teljes képernyőn is működik)
+$('.videoWrap').addEventListener('wheel', (e) => {
+  if (host.stream) return;
+  e.preventDefault();
+  setVolume(vol.level + (e.deltaY < 0 ? 5 : -5));
+}, { passive: false });
+document.addEventListener('keydown', (e) => {
+  if (host.stream || $('#live').classList.contains('hidden')) return;
+  if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+  if (e.key === 'm' || e.key === 'M') toggleMute();
+  else if (e.key === 'ArrowUp') { e.preventDefault(); setVolume(vol.level + 5); }
+  else if (e.key === 'ArrowDown') { e.preventDefault(); setVolume(vol.level - 5); }
+  else if (e.key === 'f' || e.key === 'F') $('#fsBtn').click();
 });
+updateVolumeUi();
 $('#fsBtn').addEventListener('click', () => {
   const w = $('.videoWrap');
   if (document.fullscreenElement) document.exitFullscreen();
