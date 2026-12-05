@@ -233,6 +233,12 @@
         <dd>Ha egy nézőnél elmegy a net egy kicsit, magától visszalép. Ha a streamer véletlenül újratölti vagy bezárja az oldalt, a nézők 15 percig várnak rá, és amint újra elindítja a streamet, visszakerülnek.</dd>
         <dt>💬 Chat</dt>
         <dd>Minden üzenet mellett ott az időpont. Ha valaki a nevedet írja <b>@</b>-cal (pl. <b>@Peti</b>), az üzenet kiemelve jelenik meg, és külön hang szól. A streamer üzenetei narancssárgák 🎥 jellel, a linkekre rá lehet kattintani.</dd>
+        <dt>🎵 Kimenő hangerő</dt>
+        <dd>A streamer sávjában a 🎵 csúszkával állíthatod, milyen hangosan hallják a nézők a játék (vagy rendszer) hangját, 0–200% között. A te saját hangszóródat nem változtatja. A %-ra kattintva visszaáll 100%-ra.</dd>
+        <dt>🟢 Kapcsolat-jelző</dt>
+        <dd>A streamer nézőlistájában minden név előtt egy pötty mutatja, milyen a kapcsolata: 🟢 jó, 🟡 akadozhat, 🔴 rossz (villog). Ha fölé viszed az egeret, látod a pinget, a csomagvesztést és az fps-t. Ha többeknél sárga/piros, vegyél lejjebb a bitrátán.</dd>
+        <dt>🌙 Nem zavarható mód</dt>
+        <dd>A nézőlista feletti 🌙 gomb (vagy az <b>N</b> billentyű) kikapcsolja nálad a hangjelzéseket és a repkedő emojikat, ha épp koncentrálsz. A chat üzenetek ugyanúgy megjelennek. Csak nálad hat, a többieknél nem.</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -320,6 +326,7 @@
           <label>FPS
             <select id="liveFps"></select>
           </label>
+          <span id="outVolBox" class="outVol" title="Mennyire hangosan halljak a nézők a játék/rendszer hangját (kattints a %-ra: vissza 100%-ra)">🎵<input type="range" id="outVol" min="0" max="200" step="5" value="100"><span id="outVolLabel" class="volLabel">100%</span></span>
           <button id="camBtn" title="Webkamera kis ablakban a kép sarkában">📷 Kamera</button>
           <button id="pauseBtn" title="Szünet: a nézők a „Mindjárt jövök” képet látják, hang nincs (B)">⏸ Szünet</button>
           <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
@@ -344,7 +351,7 @@
     </div>
     <aside class="side">
       <div class="viewers">
-        <div class="viewersHead"><b>Nézők (<span id="viewerCount">0</span>)</b><button id="soundBtn" class="iconBtn" title="Hangjelzés új üzenetnél / belépésnél"></button></div>
+        <div class="viewersHead"><b>Nézők (<span id="viewerCount">0</span>)</b><span class="headBtns"><button id="dndBtn" class="iconBtn" type="button"></button><button id="soundBtn" class="iconBtn" title="Hangjelzés új üzenetnél / belépésnél"></button></span></div>
         <ul id="viewerList"></ul>
       </div>
       <div class="chatWrap">

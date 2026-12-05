@@ -29,6 +29,9 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Állandó szoba link, amit előre el lehet küldeni; a korán érkezők várószobában várnak, és maguktól belépnek
 - Automatikus újracsatlakozás: net-kiesés után a néző magától visszalép, és ha a streamer újratölti az oldalt, a nézők megvárják (15 percig)
 - Chat: időbélyeg, @név kiemelés külön hanggal, a streamer üzenetei más színnel, kattintható linkek
+- Kimenő hangerő csúszka: a streamer élőben állítja, milyen hangosan megy ki a játék hangja (0–200%)
+- Kapcsolat-jelző a nézőlistában (zöld / sárga / piros pötty, ping és csomagvesztés alapján)
+- Nem zavarható mód (🌙 vagy N): nincs hangjelzés és repkedő emoji
 - Telefonról is nézhető (streamelni csak gépről lehet)
 - NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 
