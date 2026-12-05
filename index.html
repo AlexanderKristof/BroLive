@@ -224,7 +224,7 @@
       <div class="videoWrap">
         <video id="video" autoplay playsinline></video>
         <div id="overlay" class="overlay">Kapcsolódás…</div>
-        <div id="reactLayer" class="reactLayer"></div>
+        <div id="reactLayer" class="reactLayer corner"></div>
         <div id="stats" class="stats"></div>
       </div>
       <div class="bar">
@@ -252,7 +252,10 @@
     </div>
     <aside class="side">
       <div class="viewers"><b>Nézők (<span id="viewerCount">0</span>)</b><ul id="viewerList"></ul></div>
-      <div id="chat" class="chat"></div>
+      <div class="chatWrap">
+        <div id="chat" class="chat"></div>
+        <div id="chatReactLayer" class="reactLayer"></div>
+      </div>
       <div id="reactions" class="reactions" title="Reakció küldése (billentyű: 1–8)"></div>
       <form id="chatForm"><input id="chatInput" maxlength="300" placeholder="Írj valamit…" autocomplete="off"><button>Küld</button></form>
     </aside>

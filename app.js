@@ -891,14 +891,20 @@ $('#video').addEventListener('dblclick', () => $('#fsBtn').click());
 const EMOJIS = ['🔥', '😂', '👏', '😮', '❤️', '💀', '🎉', '👀'];
 const MAX_FLOATING = 40;
 
+// a chat fölött nagyban, névvel; a videón csak kicsiben, a jobb alsó sarokban
 function showReaction(e, name) {
   if (!EMOJIS.includes(e)) return;
-  const layer = $('#reactLayer');
-  if (layer.childElementCount >= MAX_FLOATING) layer.firstElementChild.remove();
+  floatEmoji($('#chatReactLayer'), e, name, MAX_FLOATING);
+  floatEmoji($('#reactLayer'), e, null, 8);
+}
+function floatEmoji(layer, e, name, max) {
+  if (!layer) return;
+  while (layer.childElementCount >= max) layer.firstElementChild.remove();
   const el = document.createElement('div');
   el.className = 'react';
-  el.style.left = 8 + Math.random() * 80 + '%';
+  el.style.left = 8 + Math.random() * (layer.classList.contains('corner') ? 45 : 70) + '%';
   el.style.setProperty('--sway', (Math.random() * 60 - 30).toFixed(0) + 'px');
+  el.style.setProperty('--sway-s', (Math.random() * 16 - 8).toFixed(0) + 'px');
   const em = document.createElement('span');
   em.className = 'e';
   em.textContent = e;
