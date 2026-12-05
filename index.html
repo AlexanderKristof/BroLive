@@ -4,6 +4,14 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>BroLive</title>
+  <script>
+    // téma betöltése még a rajzolás előtt, hogy ne villanjon
+    (function () {
+      var t = localStorage.getItem('hl-theme');
+      if (!t) t = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+      document.documentElement.dataset.theme = t;
+    })();
+  </script>
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
 </head>
@@ -11,6 +19,7 @@
   <header>
     <a href="./" class="logo">● BroLive</a>
     <span class="tagline">Képernyő-stream a haveroknak, P2P, felbontás-limit nélkül</span>
+    <button id="themeBtn" class="themeBtn" type="button" title="Sötét / világos téma"></button>
   </header>
 
   <!-- Kezdőlap -->

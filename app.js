@@ -68,6 +68,20 @@ function fillSelect(sel, values, current, suffix) {
   }
 }
 
+// sötét / világos téma
+function applyThemeButton() {
+  const light = document.documentElement.dataset.theme === 'light';
+  $('#themeBtn').textContent = light ? '🌙' : '☀️';
+  $('#themeBtn').title = light ? 'Sötét téma' : 'Világos téma';
+}
+$('#themeBtn').addEventListener('click', () => {
+  const next = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light';
+  document.documentElement.dataset.theme = next;
+  localStorage.setItem('hl-theme', next);
+  applyThemeButton();
+});
+applyThemeButton();
+
 // név megjegyzése
 for (const id of ['hostName', 'viewerName']) {
   const el = $('#' + id);
