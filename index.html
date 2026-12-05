@@ -28,7 +28,14 @@
     <div class="cards">
       <div class="card">
         <h3>🎥 Live-olok</h3>
-        <label>Neved <input id="hostName" maxlength="24" placeholder="pl. Sanyi"></label>
+        <div class="grid">
+          <label>Neved <input id="hostName" maxlength="24" placeholder="pl. Sanyi"></label>
+          <label>Stream címe <input id="streamTitle" maxlength="60" placeholder="pl. CS2 ranked"></label>
+        </div>
+        <label>Jelszó (nem kötelező)
+          <input id="roomPw" maxlength="40" placeholder="ha megadod, csak ezzel lehet belépni" autocomplete="off">
+          <small class="desc">A link mellé a jelszót külön küldd el a haveroknak. Üresen hagyva bárki beléphet, akinél ott a link.</small>
+        </label>
         <div class="presetBox">
           <span class="presetTitle">Mit streamelsz? Egy kattintás, és beállítja a legjobb értékeket:</span>
           <div class="presets">
@@ -104,6 +111,25 @@
           </div>
         </div>
         <p class="hint" id="uploadHint"></p>
+        <details class="adv">
+          <summary>⚙️ Haladó beállítások (sok néző, NAT/tűzfal)</summary>
+          <label>Továbbadás: közvetlen nézők max. száma
+            <select id="maxDirect">
+              <option value="0" selected>Korlátlan (mindenki tőled kapja)</option>
+              <option value="2">2 – utána a nézők továbbadják</option>
+              <option value="3">3 – utána a nézők továbbadják</option>
+              <option value="4">4 – utána a nézők továbbadják</option>
+              <option value="6">6 – utána a nézők továbbadják</option>
+            </select>
+            <small class="desc">Ha többen vannak, mint ez a szám, a további nézők egy olyan nézőtől kapják a képet, aki ezt bekapcsolta a belépésnél (és jó a feltöltése). Így a te feltöltésedből kevesebb fogy. Egy továbbadó max. 3 nézőt szolgál ki.</small>
+          </label>
+          <div class="grid3">
+            <label>Saját TURN szerver <input id="turnUrl" placeholder="turn:szerver:3478" autocomplete="off"></label>
+            <label>Felhasználó <input id="turnUser" autocomplete="off"></label>
+            <label>Jelszó <input id="turnPass" type="password" autocomplete="off"></label>
+          </div>
+          <small class="desc">Nem kötelező. Ha valaki szigorú NAT/tűzfal (céges háló, egyes mobilnetek) miatt nem tud csatlakozni, a beépített ingyenes PeerJS TURN segít. Ha az sem elég vagy lassú, itt megadhatsz sajátot (pl. ingyenes fiók a metered.ca oldalon). A nézők is megkapják.</small>
+        </details>
         <button id="startBtn" class="primary">Stream indítása</button>
       </div>
       <div class="card">
@@ -111,7 +137,7 @@
         <label>Szoba kód <input id="joinCode" maxlength="12" placeholder="pl. k7m2xq"></label>
         <button id="goJoinBtn">Tovább</button>
         <p class="hint">A streamer a stream indítása után egy kódot és egy linket kap. Ha linket kaptál, csak nyisd meg, ide nem kell semmit beírni.</p>
-        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő, 1–8 = emoji reakció.</p>
+        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő, 1–8 = emoji reakció, P = képernyőkép.</p>
       </div>
     </div>
 
@@ -170,6 +196,28 @@
     </details>
 
     <details class="help">
+      <summary>🧰 Stream közbeni funkciók</summary>
+      <dl class="glossary">
+        <dt>📷 Kamera</dt>
+        <dd>A webkamerád kis ablakban látszik a kép bal alsó sarkában. Külön megy a fő képtől (kb. 1,5 Mbps nézőnként), a nézők el is rejthetik.</dd>
+        <dt>⏺ Felvétel</dt>
+        <dd>A streamet elmenti a saját gépedre (MP4, ha a böngésző tudja, különben WebM). Ha a böngésző engedi, egyből fájlba ír, így órás felvételnél sem telik meg a memória. A kamera nem kerül bele, csak a fő kép és a hang.</dd>
+        <dt>📸 Képernyőkép</dt>
+        <dd>Teljes felbontású PNG-t ment arról, ami épp látszik. Billentyű: <b>P</b>. A nézők is használhatják.</dd>
+        <dt>🔒 Jelszó, lezárás, kirúgás</dt>
+        <dd>Ha a stream indítása előtt jelszót adsz meg, csak azzal lehet belépni. A <b>🔓 Nyitott / 🔒 Lezárva</b> gombbal stream közben lezárhatod a szobát, ilyenkor új néző nem jöhet be. A nézőlistában a <b>✕</b> kirúgja az illetőt, és ezzel a névvel nem tud visszajönni, amíg tart a stream.</dd>
+        <dt>📺 Én is streamelek (nézőknek)</dt>
+        <dd>A néző is megoszthatja a képernyőjét. Ilyenkor fent megjelenik egy sáv: lehet váltani a streamek között, vagy <b>⊞ Egymás mellett</b> nézni őket. Egy nagy nézetben csak a kiválasztott stream hangja szól. A társ-streamer feltöltése is számít: ő is minden nézőnek külön küldi (8 Mbps).</dd>
+        <dt>↪ Továbbadás (sok nézőhöz)</dt>
+        <dd>A haladó beállításokban megadhatod, hány néző kapja tőled közvetlenül a képet. A többiek egy olyan nézőtől kapják, aki a belépésnél bepipálta a továbbadást. Ha a továbbadó kilép, a nézői automatikusan új forrást kapnak. A továbbadó gépe újrakódolja a képet, ezért ott kicsit nagyobb lehet a késés.</dd>
+        <dt>🔔 Hangjelzés</dt>
+        <dd>Rövid hang szól, ha valaki ír vagy belép/kilép, így játék közben is észreveszed. A nézőlista mellett ki- és bekapcsolható.</dd>
+        <dt>⏱ Cím és időzítő</dt>
+        <dd>A stream címe és az eltelt idő fent látszik. A nézők a belépés előtt is látják, ki streamel, mi a cím, mióta megy és hányan nézik. A címet stream közben a <b>✏️ Cím</b> gombbal írhatod át.</dd>
+      </dl>
+    </details>
+
+    <details class="help">
       <summary>🪟 A megosztás ablak fülei: mit válassz?</summary>
       <p>A <b>Stream indítása</b> után a böngésző feldob egy ablakot, három füllel:</p>
       <ul>
@@ -212,17 +260,28 @@
   </section>
 
   <!-- Néző csatlakozás -->
-  <section id="join" class="panel hidden">
+  <section id="join" class="panel narrow hidden">
     <h2>Csatlakozás: <span id="joinRoomLabel"></span></h2>
+    <div id="roomInfo" class="roomInfo">Stream keresése…</div>
     <label>Neved <input id="viewerName" maxlength="24" placeholder="pl. Peti"></label>
+    <label id="viewerPwRow" class="hidden">Jelszó <input id="viewerPw" type="password" maxlength="40" autocomplete="off"></label>
+    <label class="check"><input type="checkbox" id="relayOk"> Továbbadom a képet más nézőknek, ha kell (jó feltöltés kell hozzá, kb. 10–30 Mbps)</label>
     <button id="joinBtn" class="primary">Belépés</button>
   </section>
 
   <!-- Stream nézet (közös) -->
   <section id="live" class="hidden">
     <div class="stage">
+      <div class="liveInfo">
+        <span class="liveDot">● ÉLŐ</span>
+        <span id="liveTitle" class="liveTitle"></span>
+        <span id="liveTimer" class="liveTimer">00:00</span>
+        <span id="liveViewers" class="liveViewers">👁 0</span>
+        <span id="feedBar" class="feedBar hidden"></span>
+      </div>
       <div class="videoWrap">
-        <video id="video" autoplay playsinline></video>
+        <div id="feeds" class="feeds"></div>
+        <video id="camPip" class="pip hidden" autoplay playsinline muted></video>
         <div id="overlay" class="overlay">Kapcsolódás…</div>
         <div id="reactLayer" class="reactLayer corner"></div>
         <div id="stats" class="stats"></div>
@@ -239,6 +298,11 @@
           <label>FPS
             <select id="liveFps"></select>
           </label>
+          <button id="camBtn" title="Webkamera kis ablakban a kép sarkában">📷 Kamera</button>
+          <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
+          <button id="shotBtnHost" title="Képernyőkép (P)">📸</button>
+          <button id="lockBtn" title="Új nézők ne tudjanak belépni">🔓 Nyitott</button>
+          <button id="titleBtn" title="Stream címének módosítása">✏️ Cím</button>
           <button id="stopBtn" class="danger">Stream leállítása</button>
         </div>
         <div id="viewerBar" class="hidden">
@@ -246,12 +310,18 @@
           <input type="range" id="volume" min="0" max="100" value="100" title="Hangerő">
           <span id="volumeLabel" class="volLabel">100%</span>
           <button id="fsBtn">⛶ Teljes képernyő</button>
+          <button id="shotBtn" title="Képernyőkép teljes felbontásban (P)">📸 Kép</button>
+          <button id="camHideBtn" class="hidden" title="A streamer kamerájának elrejtése">📷 Kamera elrejtése</button>
+          <button id="coBtn" title="A te képernyődet is látják a többiek">📺 Én is streamelek</button>
           <label class="check"><input type="checkbox" id="showStats" checked> Statisztika</label>
         </div>
       </div>
     </div>
     <aside class="side">
-      <div class="viewers"><b>Nézők (<span id="viewerCount">0</span>)</b><ul id="viewerList"></ul></div>
+      <div class="viewers">
+        <div class="viewersHead"><b>Nézők (<span id="viewerCount">0</span>)</b><button id="soundBtn" class="iconBtn" title="Hangjelzés új üzenetnél / belépésnél"></button></div>
+        <ul id="viewerList"></ul>
+      </div>
       <div class="chatWrap">
         <div id="chat" class="chat"></div>
         <div id="chatReactLayer" class="reactLayer"></div>

@@ -16,7 +16,15 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Hang: teljes rendszerhang, vagy egy választott hangeszköz (pl. VB-Cable, csak a játék hangja), sztereó, 256 kbps
 - „Játék” mód (FPS-t tartja) vagy „Szöveg” mód (élességet tartja)
 - Bitráta/FPS élőben állítható
-- Chat, nézőlista, élő statisztika (felbontás, fps, Mbps, ping)
+- Chat, emoji reakciók (spam elleni fékkel), nézőlista, élő statisztika (felbontás, fps, Mbps, ping)
+- Gyors beállítások (játék, film, böngésző, asztal), magyarázat minden beállításhoz, sötét/világos téma
+- Stream cím és időzítő; a nézők belépés előtt is látják, mi megy
+- Jelszavas szoba, szoba lezárása, néző kirúgása
+- Webkamera kis ablakban, felvétel a saját gépre (MP4/WebM), képernyőkép (PNG)
+- Társ-streamelés: a nézők is megoszthatják a képernyőjüket, egymás mellett is nézhető
+- Továbbadás sok nézőhöz: a nézők egy része egy másik nézőtől kapja a képet
+- Hangjelzés új üzenetnél, belépésnél
+- NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 
 ## Kirakás GitHub Pages-re
 
@@ -58,5 +66,5 @@ Stream közben a bal felső statisztika minden nézőnél mutatja, mi a szűk ke
 ## Korlátok
 
 - Chrome vagy Edge ajánlott (a rendszerhang csak ott megy, Firefoxban nincs).
-- Ha valakinél nagyon szigorú a NAT/tűzfal (pl. egyes mobilnetek, céges hálózat), a közvetlen kapcsolat nem jön létre. Ehhez TURN szerver kellene, ami viszont már pénzbe kerül / saját szerver.
+- Ha valakinél nagyon szigorú a NAT/tűzfal (pl. egyes mobilnetek, céges hálózat), a beépített ingyenes PeerJS TURN szerver segít. Ez lassabb is lehet, és nincs garancia rá; ha nem elég, a haladó beállításokban saját TURN szerver adható meg (pl. ingyenes fiók a metered.ca-n). A nézők is megkapják ezt a beállítást.
 - Sok nézőnél a streamer feltöltése és CPU/GPU-ja a szűk keresztmetszet – ez szándékos, mert így nincs középső szerver.

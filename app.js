@@ -47,13 +47,36 @@ function addChat(name, text) {
   box.append(div);
   if (atBottom) box.scrollTop = box.scrollHeight;
 }
-function renderViewers(list) {
+// nézőlista; a streamernél kirúgás gombbal
+function renderViewers(list, isHost) {
   $('#viewerCount').textContent = list.length;
+  $('#liveViewers').textContent = '👁 ' + list.length;
   const ul = $('#viewerList');
   ul.innerHTML = '';
-  for (const n of list) {
+  for (const m of list) {
     const li = document.createElement('li');
-    li.textContent = n;
+    const n = document.createElement('span');
+    n.textContent = m.name;
+    li.append(n);
+    const tags = [];
+    if (m.co) tags.push('📺 streamel');
+    if (m.relaying) tags.push(`↪ továbbad ${m.relaying}`);
+    if (m.relayed) tags.push(`↩ ${m.relayed}-tól`);
+    if (tags.length) {
+      const t = document.createElement('span');
+      t.className = 'tag';
+      t.textContent = tags.join(' · ');
+      li.append(t);
+    }
+    if (isHost) {
+      const k = document.createElement('button');
+      k.className = 'kick';
+      k.type = 'button';
+      k.textContent = '✕';
+      k.title = m.name + ' kirúgása';
+      k.addEventListener('click', () => kickViewer(m.id));
+      li.append(k);
+    }
     ul.append(li);
   }
 }
@@ -390,30 +413,71 @@ document.querySelectorAll('.presets button').forEach((btn) => {
 updateDescs();
 
 // ---------- STREAMER ----------
+const HOST_SCREEN = 'host-screen';
+const HOST_CAM = 'host-cam';
+const RELAY_MAX = 3; // egy továbbadó néző ennyi másik nézőt szolgál ki
+const CAM_BITRATE = 1.5;
+const CO_BITRATE = 8;
+// a PeerJS beépített (ingyenes) STUN/TURN szerverei
+const DEFAULT_ICE = [
+  { urls: 'stun:stun.l.google.com:19302' },
+  { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:us-0.turn.peerjs.com:3478'], username: 'peerjs', credential: 'peerjsp' },
+];
+
 const host = {
   peer: null,
   stream: null,
+  cam: null,
   code: null,
   name: '',
+  title: '',
+  password: '',
+  locked: false,
+  startedAt: 0,
   bitrate: 15,
   fps: 60,
   hint: 'motion',
-  viewers: new Map(), // peerId -> { conn, call, name }
+  codec: 'H264',
+  maxDirect: 0,
+  turn: null,
+  banned: new Set(),
+  feeds: [], // a szoba összes streamje: [{ id, owner, name, kind }]
+  // peerId -> { conn, name, calls: Map(feedId -> call), source: 'host' | relayPeerId, relayOk, gotScreen, children: Set, co }
+  viewers: new Map(),
 };
 
-function applySenderParams(pc) {
+function peerConfig(extraTurn) {
+  const ice = DEFAULT_ICE.slice();
+  if (extraTurn && extraTurn.urls) ice.push(extraTurn);
+  return { iceServers: ice, sdpSemantics: 'unified-plan' };
+}
+
+function applySenderParams(pc, o = {}) {
+  if (!pc) return;
+  const bitrate = o.bitrate != null ? o.bitrate : host.bitrate;
+  const fps = o.fps != null ? o.fps : host.fps;
+  const hint = o.hint || host.hint;
   for (const sender of pc.getSenders()) {
     if (!sender.track || sender.track.kind !== 'video') continue;
     const p = sender.getParameters();
     if (!p.encodings || !p.encodings.length) p.encodings = [{}];
-    p.encodings[0].maxBitrate = host.bitrate * 1_000_000;
-    p.encodings[0].maxFramerate = host.fps;
+    p.encodings[0].maxBitrate = bitrate * 1_000_000;
+    p.encodings[0].maxFramerate = fps;
     p.encodings[0].scaleResolutionDownBy = 1; // soha ne skálázza le a felbontást magától
     p.encodings[0].priority = 'high';
     p.encodings[0].networkPriority = 'high';
-    p.degradationPreference = host.hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
+    p.degradationPreference = hint === 'motion' ? 'maintain-framerate' : 'maintain-resolution';
     sender.setParameters(p).catch((e) => console.warn('setParameters:', e));
   }
+}
+
+function watchPc(call, onConnected, onFailed) {
+  const pc = call.peerConnection;
+  if (!pc) return;
+  pc.addEventListener('connectionstatechange', () => {
+    if (pc.connectionState === 'connected' && onConnected) onConnected(pc);
+    if (pc.connectionState === 'failed' && onFailed) onFailed(pc);
+  });
 }
 
 // SDP hangolás (mindkét oldalon lefut):
@@ -470,24 +534,60 @@ function tuneSdp(sdp, codec, bitrateMbps) {
   return lines.join('\r\n');
 }
 
-function broadcast(msg) {
-  for (const v of host.viewers.values()) if (v.conn.open) v.conn.send(msg);
+function broadcast(msg, exceptId) {
+  for (const [id, v] of host.viewers) if (id !== exceptId && v.conn.open) v.conn.send(msg);
 }
-function hostViewerNames() {
-  return [...host.viewers.values()].map((v) => v.name);
+function memberList() {
+  return [...host.viewers.entries()].map(([id, v]) => ({
+    id,
+    name: v.name,
+    co: !!v.co,
+    relayed: v.source && v.source !== 'host' ? (host.viewers.get(v.source) || {}).name || '?' : null,
+    relaying: v.children.size,
+  }));
 }
 function syncViewers() {
-  const list = hostViewerNames();
-  renderViewers(list);
+  const list = memberList();
+  renderViewers(list, true);
   broadcast({ type: 'viewers', list });
+}
+function roomInfo() {
+  return {
+    type: 'info',
+    host: host.name,
+    title: host.title,
+    startedAt: host.startedAt,
+    viewers: host.viewers.size,
+    needPw: !!host.password,
+    locked: host.locked,
+  };
+}
+function hostFeedList() {
+  const list = [{ id: HOST_SCREEN, owner: host.peer ? host.peer.id : '', name: host.name, kind: 'screen' }];
+  if (host.cam) list.push({ id: HOST_CAM, owner: host.peer ? host.peer.id : '', name: host.name, kind: 'cam' });
+  for (const [id, v] of host.viewers) if (v.co) list.push({ id: id + '-screen', owner: id, name: v.name, kind: 'screen' });
+  return list;
+}
+function broadcastFeeds() {
+  host.feeds = hostFeedList();
+  broadcast({ type: 'feeds', list: host.feeds });
+  syncFeedList(host.feeds);
 }
 
 async function startHost() {
   host.name = cleanName($('#hostName').value, 'Streamer');
+  host.title = ($('#streamTitle').value || '').trim().slice(0, 60);
+  host.password = ($('#roomPw').value || '').trim();
   host.bitrate = +$('#bitrate').value;
   host.fps = +$('#fps').value;
   host.hint = $('#hint').value;
+  host.maxDirect = +$('#maxDirect').value;
+  const turnUrl = ($('#turnUrl').value || '').trim();
+  host.turn = turnUrl ? { urls: turnUrl, username: $('#turnUser').value.trim(), credential: $('#turnPass').value } : null;
+  localStorage.setItem('hl-title', host.title);
+  localStorage.setItem('hl-turn', JSON.stringify(host.turn || {}));
   const res = $('#resolution').value;
+  unlockSound();
 
   const video = { frameRate: { ideal: host.fps, max: host.fps }, cursor: 'always' };
   if (res !== 'native') {
@@ -554,21 +654,23 @@ async function startHost() {
   vTrack.addEventListener('ended', stopHost);
   for (const a of host.stream.getAudioTracks()) a.contentHint = 'music';
 
+  host.startedAt = Date.now();
   show('live');
   $('#hostBar').classList.remove('hidden');
-  const v = $('#video');
-  v.muted = true; // saját előnézet hang nélkül
-  v.srcObject = host.stream;
   $('#overlay').classList.add('hidden');
+  setFeedStream({ id: HOST_SCREEN, kind: 'screen', name: host.name + ' (te)', local: true }, host.stream);
+  setLiveTitle(host.title);
+  startLiveTimer(host.startedAt);
   fillSelect($('#liveBitrate'), BITRATES, host.bitrate, ' Mbps');
   fillSelect($('#liveFps'), FPS_LIST, host.fps, '');
+  renderViewers([], true);
   startHostStats();
   openHostPeer();
 }
 
 function openHostPeer() {
   host.code = randomCode();
-  const peer = new Peer(PREFIX + host.code, { debug: 1 });
+  const peer = new Peer(PREFIX + host.code, { debug: 1, config: peerConfig(host.turn) });
   host.peer = peer;
 
   peer.on('open', () => {
@@ -577,54 +679,19 @@ function openHostPeer() {
     url.hash = '';
     $('#shareLink').value = url.toString();
     $('#roomCode').textContent = host.code;
-    addChat(null, `Élőben vagy! Szoba kód: ${host.code}. Küldd el a linket a haveroknak.`);
+    host.feeds = hostFeedList();
+    addChat(null, `Élőben vagy! Szoba kód: ${host.code}. Küldd el a linket a haveroknak.` + (host.password ? ' A jelszót külön küldd el.' : ''));
   });
 
   peer.on('connection', (conn) => {
-    conn.on('open', () => {
-      const name = cleanName(conn.metadata && conn.metadata.name, 'Néző');
-      // a streamer hívja fel a nézőt a képernyő-streammel
-      const call = peer.call(conn.peer, host.stream, {
-        metadata: { codec: host.codec, bitrate: host.bitrate },
-        sdpTransform: (sdp) => tuneSdp(sdp, host.codec, host.bitrate),
-      });
-      host.viewers.set(conn.peer, { conn, call, name });
-      const pc = call.peerConnection;
-      if (pc) {
-        pc.addEventListener('connectionstatechange', () => {
-          if (pc.connectionState === 'connected') applySenderParams(pc);
-          if (pc.connectionState === 'failed') {
-            addChat(null, `${name}: a P2P kapcsolat nem jött létre (NAT/tűzfal).`);
-            conn.send({ type: 'sys', text: 'A közvetlen kapcsolat nem jött létre (valószínűleg NAT/tűzfal probléma).' });
-          }
-        });
-      }
-      conn.send({ type: 'hello', host: host.name });
-      addChat(null, `${name} csatlakozott.`);
-      broadcast({ type: 'sys', text: `${name} csatlakozott.` });
-      syncViewers();
-    });
-    conn.on('data', (msg) => {
-      if (msg && msg.type === 'react') { hostOnReact(conn.peer, msg.e); return; }
-      if (!msg || msg.type !== 'chat') return;
-      const v = host.viewers.get(conn.peer);
-      const text = String(msg.text || '').slice(0, 300);
-      if (!v || !text.trim()) return;
-      addChat(v.name, text);
-      broadcast({ type: 'chat', name: v.name, text });
-    });
-    const drop = () => {
-      const v = host.viewers.get(conn.peer);
-      if (!v) return;
-      host.viewers.delete(conn.peer);
-      try { v.call.close(); } catch {}
-      addChat(null, `${v.name} kilépett.`);
-      broadcast({ type: 'sys', text: `${v.name} kilépett.` });
-      syncViewers();
-    };
-    conn.on('close', drop);
-    conn.on('error', drop);
+    conn.on('open', () => hostOnConnect(conn));
+    conn.on('data', (msg) => hostOnData(conn.peer, msg));
+    conn.on('close', () => hostDrop(conn.peer));
+    conn.on('error', () => hostDrop(conn.peer));
   });
+
+  // társ-streamerek hívásai
+  peer.on('call', onIncomingCall);
 
   peer.on('disconnected', () => {
     // a jelzőszerverrel szakadt meg, a meglévő nézők maradnak; újra próbáljuk
@@ -644,20 +711,187 @@ function openHostPeer() {
   });
 }
 
+function denyConn(conn, reason) {
+  conn.send({ type: 'denied', reason });
+  setTimeout(() => conn.close(), 500);
+}
+
+function hostOnConnect(conn) {
+  const md = conn.metadata || {};
+  if (md.probe) {
+    // csak benéz: cím, nézők száma, kell-e jelszó
+    conn.send(roomInfo());
+    setTimeout(() => conn.close(), 1500);
+    return;
+  }
+  const name = cleanName(md.name, 'Néző');
+  if (host.banned.has(name.toLowerCase())) return denyConn(conn, 'kicked');
+  if (host.locked) return denyConn(conn, 'locked');
+  if (host.password && md.pw !== host.password) {
+    addChat(null, `${name} rossz jelszóval próbált belépni.`);
+    return denyConn(conn, 'pw');
+  }
+  const v = { conn, name, calls: new Map(), source: null, relayOk: !!md.relay, gotScreen: false, children: new Set(), co: null };
+  host.viewers.set(conn.peer, v);
+  conn.send({
+    type: 'hello',
+    host: host.name,
+    hostId: host.peer.id,
+    title: host.title,
+    startedAt: host.startedAt,
+    codec: host.codec,
+    bitrate: host.bitrate,
+    turn: host.turn,
+    members: memberList(),
+    feeds: host.feeds,
+  });
+  addChat(null, `${name} csatlakozott.`);
+  playSound('join');
+  broadcast({ type: 'sys', text: `${name} csatlakozott.`, sound: 'join' }, conn.peer);
+  syncViewers();
+  // képek: fő kép (közvetlenül vagy továbbadóval), kamera, társ-streamek
+  assignScreen(conn.peer);
+  if (host.cam) callFeed(conn.peer, HOST_CAM, host.cam, CAM_BITRATE);
+  for (const [id, o] of host.viewers) if (o.co && id !== conn.peer && o.conn.open) o.conn.send({ type: 'co-call', peers: [conn.peer] });
+}
+
+function callFeed(peerId, feedId, stream, bitrate) {
+  const v = host.viewers.get(peerId);
+  if (!v || !stream || !host.peer) return;
+  const old = v.calls.get(feedId);
+  if (old) { try { old.close(); } catch {} }
+  const kind = feedId === HOST_CAM ? 'cam' : 'screen';
+  const call = host.peer.call(peerId, stream, {
+    metadata: { feed: feedId, kind, name: host.name, codec: host.codec, bitrate },
+    sdpTransform: (sdp) => tuneSdp(sdp, host.codec, bitrate),
+  });
+  if (!call) return;
+  v.calls.set(feedId, call);
+  const opts = kind === 'cam' ? { bitrate, fps: 30, hint: 'motion' } : {};
+  watchPc(call, (pc) => applySenderParams(pc, opts), () => {
+    if (kind !== 'screen') return;
+    addChat(null, `${v.name}: a P2P kapcsolat nem jött létre (NAT/tűzfal).`);
+    if (v.conn.open) v.conn.send({ type: 'sys', text: 'A közvetlen kapcsolat nem jött létre (NAT/tűzfal). Kérd meg a streamert, hogy adjon meg TURN szervert a haladó beállításokban.' });
+  });
+}
+
+// fő kép kiosztása: közvetlenül a streamertől, vagy (ha sok a néző) egy továbbadó nézőtől
+function assignScreen(peerId) {
+  const v = host.viewers.get(peerId);
+  if (!v) return;
+  const direct = [...host.viewers.values()].filter((o) => o.source === 'host').length;
+  let relay = null;
+  if (host.maxDirect > 0 && direct >= host.maxDirect) {
+    relay = [...host.viewers.entries()].find(([id, o]) =>
+      id !== peerId && o.relayOk && o.source === 'host' && o.gotScreen && o.children.size < RELAY_MAX && o.conn.open);
+  }
+  if (relay) {
+    const [rid, r] = relay;
+    v.source = rid;
+    r.children.add(peerId);
+    r.conn.send({ type: 'relay-to', peer: peerId });
+    addChat(null, `${v.name} a képet ${r.name} gépéről kapja (továbbadás).`);
+  } else {
+    if (host.maxDirect > 0 && direct >= host.maxDirect) {
+      addChat(null, `Nincs szabad továbbadó, ${v.name} tőled kapja a képet.`);
+    }
+    v.source = 'host';
+    callFeed(peerId, HOST_SCREEN, host.stream, host.bitrate);
+  }
+  syncViewers();
+}
+
+function hostOnData(peerId, msg) {
+  const v = host.viewers.get(peerId);
+  if (!msg || !v) return;
+  if (msg.type === 'react') return hostOnReact(peerId, msg.e);
+  if (msg.type === 'chat') {
+    const text = String(msg.text || '').slice(0, 300);
+    if (!text.trim()) return;
+    addChat(v.name, text);
+    playSound('chat');
+    broadcast({ type: 'chat', name: v.name, text, from: peerId });
+  } else if (msg.type === 'got-screen') {
+    v.gotScreen = true;
+  } else if (msg.type === 'co-start') {
+    if (v.co) return;
+    v.co = { feedId: peerId + '-screen' };
+    const peers = [...host.viewers.entries()].filter(([id, o]) => id !== peerId && o.conn.open).map(([id]) => id);
+    peers.push(host.peer.id);
+    broadcastFeeds();
+    v.conn.send({ type: 'co-call', peers });
+    addChat(null, `📺 ${v.name} is streamel. Fent a sávban válthatsz, vagy nézheted egymás mellett.`);
+    broadcast({ type: 'sys', text: `📺 ${v.name} is streamel. Fent a sávban válthatsz, vagy nézheted egymás mellett.` });
+    syncViewers();
+  } else if (msg.type === 'co-stop') {
+    removeCoStream(peerId);
+  }
+}
+
+function removeCoStream(peerId) {
+  const v = host.viewers.get(peerId);
+  if (!v || !v.co) return;
+  const feedId = v.co.feedId;
+  v.co = null;
+  removeFeedMedia(feedId);
+  broadcastFeeds();
+  addChat(null, `${v.name} abbahagyta a streamelést.`);
+  broadcast({ type: 'sys', text: `${v.name} abbahagyta a streamelést.` });
+  syncViewers();
+}
+
+function hostDrop(peerId) {
+  const v = host.viewers.get(peerId);
+  if (!v) return;
+  host.viewers.delete(peerId);
+  for (const c of v.calls.values()) { try { c.close(); } catch {} }
+  if (v.source && v.source !== 'host' && host.viewers.has(v.source)) host.viewers.get(v.source).children.delete(peerId);
+  if (v.co) {
+    removeFeedMedia(v.co.feedId);
+    broadcastFeeds();
+  }
+  addChat(null, `${v.name} kilépett.`);
+  playSound('leave');
+  broadcast({ type: 'sys', text: `${v.name} kilépett.`, sound: 'leave' });
+  // akik tőle kapták a képet, kapjanak új forrást
+  for (const cid of v.children) {
+    const c = host.viewers.get(cid);
+    if (!c) continue;
+    c.source = null;
+    if (c.conn.open) c.conn.send({ type: 'sys', text: 'A továbbadó kilépett, új forrás keresése…' });
+    assignScreen(cid);
+  }
+  syncViewers();
+}
+
+function kickViewer(peerId) {
+  const v = host.viewers.get(peerId);
+  if (!v) return;
+  if (!confirm(`Kirúgod ${v.name}-t? Ezzel a névvel nem tud visszajönni, amíg tart a stream.`)) return;
+  host.banned.add(v.name.toLowerCase());
+  if (v.conn.open) v.conn.send({ type: 'kicked' });
+  addChat(null, `${v.name} ki lett rúgva.`);
+  setTimeout(() => { try { v.conn.close(); } catch {} hostDrop(peerId); }, 300);
+}
+
 function stopHost() {
   if (!host.stream) return;
   broadcast({ type: 'end' });
+  if (rec.mr) rec.mr.stop();
   setTimeout(() => {
     for (const v of host.viewers.values()) {
-      try { v.call.close(); v.conn.close(); } catch {}
+      for (const c of v.calls.values()) { try { c.close(); } catch {} }
+      try { v.conn.close(); } catch {}
     }
     host.viewers.clear();
     if (host.peer) host.peer.destroy();
   }, 300);
   host.stream.getTracks().forEach((t) => t.stop());
   host.stream = null;
+  if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
   stopAppAudio();
-  $('#video').srcObject = null;
+  clearAllMedia();
+  stopLiveTimer();
   $('#overlay').textContent = 'A stream véget ért.';
   $('#overlay').classList.remove('hidden');
   $('#hostBar').classList.add('hidden');
@@ -670,10 +904,13 @@ function startHostStats() {
   const timer = setInterval(async () => {
     if (!host.stream) { clearInterval(timer); el.textContent = ''; return; }
     const s = host.stream.getVideoTracks()[0].getSettings();
-    let lines = [`Forrás: ${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)} fps`];
+    const lines = [`Forrás: ${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)} fps`];
     let total = 0;
+    let relayed = 0;
     for (const [id, v] of host.viewers) {
-      const pc = v.call.peerConnection;
+      if (v.source && v.source !== 'host') { relayed++; continue; }
+      const call = v.calls.get(HOST_SCREEN);
+      const pc = call && call.peerConnection;
       if (!pc) continue;
       const stats = await pc.getStats();
       stats.forEach((r) => {
@@ -692,7 +929,8 @@ function startHostStats() {
         lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps ${enc}${lim}`);
       });
     }
-    if (host.viewers.size) lines.push(`Össz. feltöltés: ${total.toFixed(1)} Mbps`);
+    if (relayed) lines.push(`Továbbadással kapja: ${relayed} néző`);
+    if (host.viewers.size) lines.push(`Össz. feltöltés (fő kép): ${total.toFixed(1)} Mbps`);
     el.textContent = lines.join('\n');
   }, 1000);
 }
@@ -710,96 +948,727 @@ async function copyText(text, msg) {
 $('#copyBtn').addEventListener('click', () => copyText($('#shareLink').value, 'Link kimásolva!'));
 $('#copyCodeBtn').addEventListener('click', () => host.code && copyText(host.code, 'Kód kimásolva: ' + host.code));
 $('#roomCode').addEventListener('click', () => $('#copyCodeBtn').click());
+function forScreenCalls(fn) {
+  for (const v of host.viewers.values()) {
+    const c = v.calls.get(HOST_SCREEN);
+    if (c && c.peerConnection) fn(c.peerConnection);
+  }
+}
 $('#liveBitrate').addEventListener('change', (e) => {
   host.bitrate = +e.target.value;
-  for (const v of host.viewers.values()) if (v.call.peerConnection) applySenderParams(v.call.peerConnection);
+  forScreenCalls((pc) => applySenderParams(pc));
   toast(`Bitráta: ${host.bitrate} Mbps / néző`);
 });
 $('#liveFps').addEventListener('change', async (e) => {
   host.fps = +e.target.value;
   const t = host.stream && host.stream.getVideoTracks()[0];
   if (t) await t.applyConstraints({ frameRate: { ideal: host.fps, max: host.fps } }).catch(() => {});
-  for (const v of host.viewers.values()) if (v.call.peerConnection) applySenderParams(v.call.peerConnection);
+  forScreenCalls((pc) => applySenderParams(pc));
   toast(`FPS: ${host.fps}`);
 });
 
+// --- cím, szoba lezárása ---
+$('#titleBtn').addEventListener('click', () => {
+  const t = prompt('Stream címe:', host.title);
+  if (t === null) return;
+  host.title = t.trim().slice(0, 60);
+  localStorage.setItem('hl-title', host.title);
+  setLiveTitle(host.title);
+  broadcast({ type: 'meta', title: host.title });
+});
+$('#lockBtn').addEventListener('click', () => {
+  host.locked = !host.locked;
+  $('#lockBtn').textContent = host.locked ? '🔒 Lezárva' : '🔓 Nyitott';
+  $('#lockBtn').classList.toggle('locked', host.locked);
+  addChat(null, host.locked ? 'A szoba lezárva: új nézők nem léphetnek be.' : 'A szoba újra nyitott.');
+});
+
+// --- webkamera ---
+async function toggleCam() {
+  if (!host.stream) return;
+  if (host.cam) {
+    host.cam.getTracks().forEach((t) => t.stop());
+    host.cam = null;
+    for (const v of host.viewers.values()) {
+      const c = v.calls.get(HOST_CAM);
+      if (c) { try { c.close(); } catch {} v.calls.delete(HOST_CAM); }
+    }
+    removeFeedMedia(HOST_CAM);
+    broadcastFeeds();
+    $('#camBtn').textContent = '📷 Kamera';
+    return;
+  }
+  try {
+    host.cam = await navigator.mediaDevices.getUserMedia({
+      video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+      audio: false,
+    });
+  } catch (e) {
+    toast('A kamerát nem sikerült elindítani: ' + e.name);
+    return;
+  }
+  host.cam.getVideoTracks()[0].contentHint = 'motion';
+  setFeedStream({ id: HOST_CAM, kind: 'cam', name: host.name, local: true }, host.cam);
+  for (const id of host.viewers.keys()) callFeed(id, HOST_CAM, host.cam, CAM_BITRATE);
+  broadcastFeeds();
+  $('#camBtn').textContent = '📷 Kamera ki';
+}
+$('#camBtn').addEventListener('click', toggleCam);
+
+// --- felvétel a saját gépre ---
+const rec = { mr: null, writable: null, chunks: [], start: 0, timer: null, mime: '', name: '' };
+function stamp() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}_${p(d.getHours())}-${p(d.getMinutes())}-${p(d.getSeconds())}`;
+}
+function downloadBlob(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 10000);
+}
+async function toggleRecording() {
+  if (rec.mr) { rec.mr.stop(); return; }
+  if (!host.stream || !window.MediaRecorder) return;
+  const types = [
+    'video/mp4;codecs=avc1.640033,mp4a.40.2',
+    'video/mp4;codecs=avc1,opus',
+    'video/mp4',
+    'video/webm;codecs=h264,opus',
+    'video/webm;codecs=vp9,opus',
+    'video/webm',
+  ];
+  rec.mime = types.find((t) => MediaRecorder.isTypeSupported(t)) || '';
+  const ext = rec.mime.startsWith('video/mp4') ? 'mp4' : 'webm';
+  rec.name = `BroLive-${stamp()}.${ext}`;
+  rec.writable = null;
+  rec.chunks = [];
+  // ha lehet, egyből fájlba írjuk (hosszú felvételnél nem telik meg a memória)
+  if (window.showSaveFilePicker) {
+    try {
+      const handle = await showSaveFilePicker({
+        suggestedName: rec.name,
+        types: [{ description: 'Videó', accept: { [rec.mime.split(';')[0] || 'video/webm']: ['.' + ext] } }],
+      });
+      rec.writable = await handle.createWritable();
+    } catch (e) {
+      if (e.name === 'AbortError') return;
+      rec.writable = null;
+    }
+  }
+  let mr;
+  try {
+    mr = new MediaRecorder(host.stream, {
+      mimeType: rec.mime || undefined,
+      videoBitsPerSecond: Math.max(8, host.bitrate) * 1_000_000,
+      audioBitsPerSecond: 256000,
+    });
+  } catch (e) {
+    toast('A felvétel nem indult el: ' + e.message);
+    if (rec.writable) rec.writable.abort().catch(() => {});
+    return;
+  }
+  let chain = Promise.resolve();
+  mr.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
+    if (rec.writable) { const w = rec.writable; chain = chain.then(() => w.write(e.data)); }
+    else rec.chunks.push(e.data);
+  };
+  mr.onstop = async () => {
+    clearInterval(rec.timer);
+    $('#recBtn').textContent = '⏺ Felvétel';
+    $('#recBtn').classList.remove('rec');
+    try {
+      if (rec.writable) {
+        await chain;
+        await rec.writable.close();
+        toast('Felvétel elmentve: ' + rec.name);
+      } else {
+        downloadBlob(new Blob(rec.chunks, { type: rec.mime || 'video/webm' }), rec.name);
+        toast('Felvétel letöltve: ' + rec.name);
+      }
+    } catch (e) {
+      toast('Hiba a felvétel mentésekor: ' + e.message);
+    }
+    addChat(null, 'Felvétel leállítva.');
+    rec.mr = null;
+    rec.writable = null;
+    rec.chunks = [];
+  };
+  mr.start(1000);
+  rec.mr = mr;
+  rec.start = Date.now();
+  $('#recBtn').classList.add('rec');
+  const tick = () => { $('#recBtn').textContent = '⏹ ' + fmtDuration(Date.now() - rec.start); };
+  tick();
+  rec.timer = setInterval(tick, 1000);
+  addChat(null, 'Felvétel elindult (csak a te gépeden).');
+}
+$('#recBtn').addEventListener('click', toggleRecording);
+
+// ---------- KÖZÖS: élő infó, időzítő ----------
+let liveTimer = null;
+function fmtDuration(ms) {
+  const s = Math.max(0, Math.floor(ms / 1000));
+  const h = Math.floor(s / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  const p = (n) => String(n).padStart(2, '0');
+  return (h ? h + ':' : '') + p(m) + ':' + p(s % 60);
+}
+function startLiveTimer(startedAt) {
+  stopLiveTimer();
+  const tick = () => { $('#liveTimer').textContent = '⏱ ' + fmtDuration(Date.now() - startedAt); };
+  tick();
+  liveTimer = setInterval(tick, 1000);
+}
+function stopLiveTimer() {
+  clearInterval(liveTimer);
+  liveTimer = null;
+}
+function setLiveTitle(t) {
+  $('#liveTitle').textContent = t || '';
+  document.title = t ? `${t} – BroLive` : 'BroLive';
+}
+
+// ---------- KÖZÖS: hangjelzések ----------
+const sound = { on: localStorage.getItem('hl-sound') !== '0', ctx: null };
+function unlockSound() {
+  try {
+    if (!sound.ctx) sound.ctx = new AudioContext();
+    if (sound.ctx.state === 'suspended') sound.ctx.resume();
+  } catch {}
+}
+function playSound(kind) {
+  if (!sound.on || !sound.ctx) return;
+  const notes = { chat: [[880, 0.07]], join: [[660, 0.08], [990, 0.12]], leave: [[660, 0.08], [440, 0.12]] }[kind];
+  if (!notes) return;
+  try {
+    const ctx = sound.ctx;
+    if (ctx.state === 'suspended') ctx.resume();
+    let t = ctx.currentTime + 0.01;
+    for (const [f, d] of notes) {
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.value = f;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.12, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + d);
+      o.connect(g).connect(ctx.destination);
+      o.start(t);
+      o.stop(t + d + 0.02);
+      t += d;
+    }
+  } catch {}
+}
+function updateSoundBtn() {
+  $('#soundBtn').textContent = sound.on ? '🔔' : '🔕';
+  $('#soundBtn').title = sound.on ? 'Hangjelzés bekapcsolva (kattints a kikapcsoláshoz)' : 'Hangjelzés kikapcsolva';
+}
+$('#soundBtn').addEventListener('click', () => {
+  sound.on = !sound.on;
+  localStorage.setItem('hl-sound', sound.on ? '1' : '0');
+  unlockSound();
+  updateSoundBtn();
+  if (sound.on) playSound('chat');
+});
+updateSoundBtn();
+
+// ---------- KÖZÖS: streamek (fő kép, kamera, társ-streamerek) megjelenítése ----------
+const media = new Map(); // feedId -> { feed, stream, call, wrap, video, label, local }
+let selectedFeed = null;
+let layout = 'single'; // 'single' | 'grid'
+let userPicked = false;
+let pipHidden = false;
+
+function screenFeeds() {
+  return [...media.values()].filter((m) => m.feed.kind === 'screen');
+}
+function mainVideo() {
+  const m = media.get(selectedFeed);
+  return m && m.video;
+}
+
+function setFeedStream(feed, stream, call) {
+  let m = media.get(feed.id);
+  if (feed.kind === 'cam') {
+    if (!m) { m = { feed }; media.set(feed.id, m); }
+    m.feed = { ...m.feed, ...feed };
+    m.call = call || null;
+    m.local = !!feed.local;
+    m.stream = stream;
+    const pip = $('#camPip');
+    if (pip.srcObject !== stream) pip.srcObject = stream;
+    pip.play().catch(() => {});
+    updatePip();
+    return;
+  }
+  if (!m) {
+    const wrap = document.createElement('div');
+    wrap.className = 'feed';
+    const video = document.createElement('video');
+    video.autoplay = true;
+    video.playsInline = true;
+    video.addEventListener('dblclick', () => $('#fsBtn').click());
+    video.addEventListener('click', () => {
+      if (layout === 'grid') { selectedFeed = feed.id; userPicked = true; layout = 'single'; renderLayout(); }
+    });
+    const label = document.createElement('span');
+    label.className = 'feedLabel';
+    wrap.append(video, label);
+    $('#feeds').append(wrap);
+    m = { feed, wrap, video, label };
+    media.set(feed.id, m);
+  }
+  m.feed = { ...m.feed, ...feed };
+  m.local = !!feed.local;
+  m.call = call || null;
+  m.label.textContent = m.feed.name;
+  if (m.stream !== stream) {
+    m.stream = stream;
+    m.video.srcObject = stream;
+  }
+  // alapból a streamer fő képe látszik
+  if (!selectedFeed || !media.has(selectedFeed) || (!userPicked && feed.id === HOST_SCREEN)) selectedFeed = feed.id;
+  $('#overlay').classList.add('hidden');
+  renderLayout();
+  playVideo(m);
+}
+
+function playVideo(m) {
+  if (m.local) { m.video.muted = true; m.video.play().catch(() => {}); return; }
+  m.video.play().catch(() => {
+    // a böngésző nem engedte hanggal indítani: némítva indul, egy kattintás a hangszóróra
+    vol.blocked = true;
+    applyVolume();
+    m.video.play().catch(() => {});
+    toast('Kattints a 🔇 gombra a hang bekapcsolásához.');
+  });
+}
+
+function removeFeedMedia(feedId) {
+  const m = media.get(feedId);
+  if (!m) return;
+  media.delete(feedId);
+  if (m.feed.kind === 'cam') {
+    $('#camPip').srcObject = null;
+    updatePip();
+    return;
+  }
+  m.video.srcObject = null;
+  m.wrap.remove();
+  if (selectedFeed === feedId) {
+    const next = media.get(HOST_SCREEN) || screenFeeds()[0];
+    selectedFeed = next ? next.feed.id : null;
+  }
+  if (!screenFeeds().length && !host.stream) {
+    $('#overlay').textContent = 'Várakozás a videóra…';
+    $('#overlay').classList.remove('hidden');
+  }
+  renderLayout();
+}
+
+function clearAllMedia() {
+  for (const id of [...media.keys()]) removeFeedMedia(id);
+  selectedFeed = null;
+  layout = 'single';
+  userPicked = false;
+}
+
+// a szoba stream-listája alapján eltünteti a megszűnt streameket, frissíti a neveket
+function syncFeedList(list) {
+  const ids = new Set(list.map((f) => f.id));
+  for (const [id, m] of [...media.entries()]) {
+    if (m.local) continue;
+    if (!ids.has(id)) removeFeedMedia(id);
+  }
+  for (const f of list) {
+    const m = media.get(f.id);
+    if (m && !m.local && m.label) { m.feed.name = f.name; m.label.textContent = f.name; }
+  }
+  renderLayout();
+}
+
+function renderLayout() {
+  const screens = screenFeeds();
+  const grid = layout === 'grid' && screens.length > 1;
+  $('#feeds').classList.toggle('grid', grid);
+  for (const m of screens) m.wrap.classList.toggle('main', m.feed.id === selectedFeed);
+  const bar = $('#feedBar');
+  bar.innerHTML = '';
+  bar.classList.toggle('hidden', screens.length < 2);
+  if (screens.length >= 2) {
+    for (const m of screens) {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = '📺 ' + m.feed.name;
+      b.classList.toggle('active', !grid && m.feed.id === selectedFeed);
+      b.addEventListener('click', () => { selectedFeed = m.feed.id; userPicked = true; layout = 'single'; renderLayout(); });
+      bar.append(b);
+    }
+    const g = document.createElement('button');
+    g.type = 'button';
+    g.textContent = '⊞ Egymás mellett';
+    g.classList.toggle('active', grid);
+    g.addEventListener('click', () => { layout = 'grid'; renderLayout(); });
+    bar.append(g);
+  }
+  applyVolume();
+}
+
+function updatePip() {
+  const cam = [...media.values()].find((m) => m.feed.kind === 'cam');
+  $('#camPip').classList.toggle('hidden', !cam || pipHidden);
+  const btn = $('#camHideBtn');
+  btn.classList.toggle('hidden', !cam || !!host.stream);
+  btn.textContent = pipHidden ? '📷 Kamera mutatása' : '📷 Kamera elrejtése';
+}
+$('#camHideBtn').addEventListener('click', () => { pipHidden = !pipHidden; updatePip(); });
+
+// bejövő hívás (fő kép, kamera, társ-stream) – a streamernél és a nézőknél is
+function onIncomingCall(call) {
+  const meta = call.metadata || {};
+  const known = host.stream
+    ? host.viewers.has(call.peer)
+    : call.peer === PREFIX + viewer.code || viewer.memberIds.has(call.peer);
+  if (!known) { call.close(); return; }
+  const feed = { id: meta.feed || HOST_SCREEN, kind: meta.kind || 'screen', name: meta.name || '?' };
+  if (!host.stream && feed.id === HOST_SCREEN) feed.name = viewer.hostName || feed.name;
+  // a válaszban is a küldő által választott codec áll elöl, mert a küldő a válasz első codecét használja
+  call.answer(undefined, { sdpTransform: (sdp) => tuneSdp(sdp, meta.codec, meta.bitrate) });
+  call.on('stream', (stream) => {
+    setFeedStream(feed, stream, call);
+    if (!host.stream && feed.id === HOST_SCREEN) onViewerGotScreen(stream);
+  });
+  call.on('close', () => {
+    const m = media.get(feed.id);
+    if (m && m.call === call) removeFeedMedia(feed.id);
+  });
+}
+
+// --- képernyőkép ---
+function takeScreenshot() {
+  const v = mainVideo();
+  if (!v || !v.videoWidth) { toast('Még nincs kép.'); return; }
+  const c = document.createElement('canvas');
+  c.width = v.videoWidth;
+  c.height = v.videoHeight;
+  c.getContext('2d').drawImage(v, 0, 0);
+  c.toBlob((blob) => {
+    if (!blob) return;
+    downloadBlob(blob, `BroLive-${stamp()}.png`);
+    toast(`Képernyőkép mentve (${c.width}×${c.height})`);
+  }, 'image/png');
+}
+$('#shotBtn').addEventListener('click', takeScreenshot);
+$('#shotBtnHost').addEventListener('click', takeScreenshot);
+document.addEventListener('keydown', (e) => {
+  if ($('#live').classList.contains('hidden') || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (e.target instanceof Element && e.target.matches('input, textarea, select')) return;
+  if (e.key === 'p' || e.key === 'P') takeScreenshot();
+});
+
 // ---------- NÉZŐ ----------
-const viewer = { peer: null, conn: null, call: null, code: null, name: '' };
+const viewer = {
+  peer: null,
+  conn: null,
+  code: null,
+  name: '',
+  joined: false,
+  hostName: '',
+  codec: 'H264',
+  bitrate: 15,
+  memberIds: new Set(),
+  screenStream: null,
+  gotScreenSent: false,
+  relayCalls: new Map(), // továbbadás: childPeerId -> call
+  pendingRelay: new Set(),
+  co: { stream: null, calls: new Map() },
+  needPw: false,
+};
+
+function viewerPeer() {
+  if (viewer.peer && !viewer.peer.destroyed) return viewer.peer;
+  const turn = JSON.parse(localStorage.getItem('hl-turn') || '{}');
+  const peer = new Peer({ debug: 1, config: peerConfig(turn.urls ? turn : null) });
+  viewer.peer = peer;
+  peer.on('call', onIncomingCall);
+  peer.on('error', (err) => {
+    if (err.type === 'peer-unavailable') {
+      // a streamer nem elérhető → nincs ilyen stream; más néző eltűnése nem baj
+      if (String(err.message || '').includes(PREFIX + viewer.code)) {
+        if (viewer.joined) endViewer('A stream véget ért.');
+        else renderRoomMissing();
+      }
+    } else {
+      console.error(err);
+      toast('Hiba: ' + err.type);
+    }
+  });
+  return peer;
+}
+function whenOpen(peer, fn) {
+  if (peer.open) fn();
+  else peer.once('open', fn);
+}
+
+// belépés előtt benézünk: cím, ki streamel, mióta, hány néző, kell-e jelszó
+function probeRoom() {
+  const peer = viewerPeer();
+  whenOpen(peer, () => {
+    const c = peer.connect(PREFIX + viewer.code, { metadata: { probe: true } });
+    c.on('data', (msg) => { if (msg && msg.type === 'info') renderRoomInfo(msg); });
+  });
+}
+function renderRoomInfo(info) {
+  const el = $('#roomInfo');
+  el.innerHTML = '';
+  const t = document.createElement('div');
+  t.className = 't';
+  t.textContent = info.title || `${info.host} streamje`;
+  const d = document.createElement('div');
+  const mins = Math.max(0, Math.round((Date.now() - info.startedAt) / 60000));
+  d.textContent = `🎥 ${info.host} · ⏱ ${mins < 1 ? 'most kezdte' : mins + ' perce megy'} · 👁 ${info.viewers} néző` + (info.needPw ? ' · 🔒 jelszó kell' : '');
+  el.append(t, d);
+  if (info.locked) {
+    const w = document.createElement('div');
+    w.className = 'err';
+    w.textContent = 'A szoba most le van zárva, nem lehet belépni.';
+    el.append(w);
+  }
+  viewer.needPw = info.needPw;
+  $('#viewerPwRow').classList.toggle('hidden', !info.needPw);
+}
+function renderRoomMissing() {
+  const el = $('#roomInfo');
+  el.innerHTML = '<div class="err">Nincs ilyen élő stream (rossz kód, vagy már véget ért).</div>';
+}
 
 function startViewer() {
   viewer.name = cleanName($('#viewerName').value, 'Néző');
   localStorage.setItem('hl-name', viewer.name);
+  const pw = $('#viewerPw').value;
+  const relay = $('#relayOk').checked;
+  localStorage.setItem('hl-relay', relay ? '1' : '0');
+  unlockSound();
   show('live');
   $('#viewerBar').classList.remove('hidden');
   $('#overlay').textContent = 'Kapcsolódás…';
+  $('#overlay').classList.remove('hidden');
+  startViewerStats();
 
-  const peer = new Peer({ debug: 1 });
-  viewer.peer = peer;
-
-  peer.on('open', () => {
-    const conn = peer.connect(PREFIX + viewer.code, { metadata: { name: viewer.name }, reliable: true });
+  const peer = viewerPeer();
+  whenOpen(peer, () => {
+    const conn = peer.connect(PREFIX + viewer.code, { metadata: { name: viewer.name, pw, relay }, reliable: true });
     viewer.conn = conn;
-    conn.on('open', () => {
-      $('#overlay').textContent = 'Várakozás a videóra…';
-    });
-    conn.on('data', (msg) => {
-      if (!msg) return;
-      if (msg.type === 'hello') addChat(null, `Csatlakoztál ${msg.host} streamjéhez.`);
-      else if (msg.type === 'chat') addChat(msg.name, msg.text);
-      else if (msg.type === 'sys') addChat(null, msg.text);
-      else if (msg.type === 'viewers') renderViewers(msg.list);
-      else if (msg.type === 'react') { if (msg.from !== (viewer.peer && viewer.peer.id)) showReaction(msg.e, msg.name); }
-      else if (msg.type === 'end') endViewer('A stream véget ért.');
-    });
-    conn.on('close', () => endViewer('A kapcsolat megszakadt.'));
-  });
-
-  peer.on('call', (call) => {
-    viewer.call = call;
-    const meta = call.metadata || {};
-    // csak fogadunk; a válaszban is a streamer által választott codec áll elöl,
-    // mert a küldő a válasz első codecét használja
-    call.answer(undefined, { sdpTransform: (sdp) => tuneSdp(sdp, meta.codec, meta.bitrate) });
-    call.on('stream', async (stream) => {
-      const v = $('#video');
-      v.srcObject = stream;
-      applyVolume();
-      $('#overlay').classList.add('hidden');
-      try {
-        await v.play();
-      } catch {
-        // a böngésző nem engedte hanggal indítani: némítva indul, egy kattintás a hangszóróra
-        v.muted = true;
-        v.play().catch(() => {});
-        updateVolumeUi();
-        toast('Kattints a 🔇 gombra a hang bekapcsolásához.');
-      }
-      startViewerStats(call.peerConnection);
-    });
-  });
-
-  peer.on('error', (err) => {
-    if (err.type === 'peer-unavailable') endViewer('Nincs ilyen élő stream (rossz kód, vagy már véget ért).');
-    else { console.error(err); toast('Hiba: ' + err.type); }
+    conn.on('open', () => { $('#overlay').textContent = 'Várakozás a videóra…'; });
+    conn.on('data', viewerOnData);
+    conn.on('close', () => { if (viewer.joined) endViewer('A kapcsolat megszakadt.'); });
   });
 }
+
+function viewerOnData(msg) {
+  if (!msg) return;
+  switch (msg.type) {
+    case 'hello':
+      viewer.joined = true;
+      viewer.hostName = msg.host;
+      viewer.codec = msg.codec;
+      viewer.bitrate = msg.bitrate;
+      if (msg.turn && msg.turn.urls) viewer.peer.options.config.iceServers.push(msg.turn);
+      setMembers(msg.members);
+      setLiveTitle(msg.title);
+      startLiveTimer(msg.startedAt);
+      syncFeedList(msg.feeds || []);
+      addChat(null, `Csatlakoztál ${msg.host} streamjéhez.`);
+      break;
+    case 'denied':
+      viewerDenied(msg.reason);
+      break;
+    case 'kicked':
+      endViewer('A streamer kirúgott a szobából.');
+      break;
+    case 'chat':
+      addChat(msg.name, msg.text);
+      if (msg.from !== viewer.peer.id) playSound('chat');
+      break;
+    case 'sys':
+      addChat(null, msg.text);
+      if (msg.sound) playSound(msg.sound);
+      break;
+    case 'viewers':
+      setMembers(msg.list);
+      break;
+    case 'meta':
+      setLiveTitle(msg.title);
+      break;
+    case 'feeds':
+      syncFeedList(msg.list);
+      break;
+    case 'react':
+      if (msg.from !== (viewer.peer && viewer.peer.id)) showReaction(msg.e, msg.name);
+      break;
+    case 'relay-to':
+      relayTo(msg.peer);
+      break;
+    case 'co-call':
+      coCall(msg.peers);
+      break;
+    case 'end':
+      endViewer('A stream véget ért.');
+      break;
+  }
+}
+
+function setMembers(list) {
+  viewer.memberIds = new Set(list.map((m) => m.id));
+  renderViewers(list, false);
+}
+
+function viewerDenied(reason) {
+  const texts = {
+    pw: 'Rossz jelszó.',
+    locked: 'A szoba le van zárva, most nem lehet belépni.',
+    kicked: 'A streamer kirúgott, ezzel a névvel nem léphetsz vissza.',
+  };
+  const text = texts[reason] || 'A belépés nem sikerült.';
+  try { viewer.conn.close(); } catch {}
+  viewer.conn = null;
+  if (reason === 'pw') {
+    // vissza a belépéshez, a jelszómező megjelenik
+    show('join');
+    $('#viewerPwRow').classList.remove('hidden');
+    $('#viewerPw').value = '';
+    $('#viewerPw').focus();
+    toast(text);
+    const el = $('#roomInfo');
+    const e = document.createElement('div');
+    e.className = 'err';
+    e.textContent = text;
+    el.append(e);
+  } else {
+    endViewer(text);
+  }
+}
+
+// a fő kép megérkezett: szólunk a streamernek (továbbadóként így választható), és továbbadjuk, ha kell
+function onViewerGotScreen(stream) {
+  const changed = viewer.screenStream && viewer.screenStream !== stream;
+  viewer.screenStream = stream;
+  if (!viewer.gotScreenSent && viewer.conn && viewer.conn.open) {
+    viewer.conn.send({ type: 'got-screen' });
+    viewer.gotScreenSent = true;
+  }
+  if (changed) {
+    // új forrás: a továbbadott hívásokban is cseréljük a sávokat
+    for (const call of viewer.relayCalls.values()) {
+      const pc = call.peerConnection;
+      if (!pc) continue;
+      for (const s of pc.getSenders()) {
+        const t = s.track && stream.getTracks().find((x) => x.kind === s.track.kind);
+        if (t) s.replaceTrack(t).catch(() => {});
+      }
+    }
+  }
+  for (const p of viewer.pendingRelay) relayTo(p);
+  viewer.pendingRelay.clear();
+}
+
+function relayTo(peerId) {
+  if (!viewer.screenStream) { viewer.pendingRelay.add(peerId); return; }
+  const old = viewer.relayCalls.get(peerId);
+  if (old) { try { old.close(); } catch {} }
+  const call = viewer.peer.call(peerId, viewer.screenStream, {
+    metadata: { feed: HOST_SCREEN, kind: 'screen', name: viewer.hostName, codec: viewer.codec, bitrate: viewer.bitrate },
+    sdpTransform: (sdp) => tuneSdp(sdp, viewer.codec, viewer.bitrate),
+  });
+  if (!call) return;
+  viewer.relayCalls.set(peerId, call);
+  watchPc(call, (pc) => applySenderParams(pc, { bitrate: viewer.bitrate, fps: 60, hint: 'motion' }));
+  call.on('close', () => { if (viewer.relayCalls.get(peerId) === call) viewer.relayCalls.delete(peerId); });
+}
+
+// --- társ-streamelés: a néző is megoszthatja a képernyőjét ---
+async function toggleCoStream() {
+  if (viewer.co.stream) { stopCoStream(); return; }
+  if (!viewer.conn || !viewer.conn.open) return;
+  let s;
+  try {
+    s = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: { ideal: 60, max: 60 }, width: { ideal: 1920 }, height: { ideal: 1080 } },
+      audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false, restrictOwnAudio: true },
+      systemAudio: 'include',
+      selfBrowserSurface: 'exclude',
+    });
+  } catch {
+    toast('Képernyőmegosztás megszakítva.');
+    return;
+  }
+  viewer.co.stream = s;
+  const t = s.getVideoTracks()[0];
+  t.contentHint = 'motion';
+  t.addEventListener('ended', stopCoStream);
+  setFeedStream({ id: viewer.peer.id + '-screen', kind: 'screen', name: viewer.name + ' (te)', local: true }, s);
+  viewer.conn.send({ type: 'co-start' });
+  $('#coBtn').textContent = '⏹ Streamelés leállítása';
+}
+function coCall(peers) {
+  const s = viewer.co.stream;
+  if (!s) return;
+  for (const p of peers) {
+    const old = viewer.co.calls.get(p);
+    if (old) { try { old.close(); } catch {} }
+    const call = viewer.peer.call(p, s, {
+      metadata: { feed: viewer.peer.id + '-screen', kind: 'screen', name: viewer.name, codec: 'H264', bitrate: CO_BITRATE },
+      sdpTransform: (sdp) => tuneSdp(sdp, 'H264', CO_BITRATE),
+    });
+    if (!call) continue;
+    viewer.co.calls.set(p, call);
+    watchPc(call, (pc) => applySenderParams(pc, { bitrate: CO_BITRATE, fps: 60, hint: 'motion' }));
+    call.on('close', () => { if (viewer.co.calls.get(p) === call) viewer.co.calls.delete(p); });
+  }
+}
+function stopCoStream() {
+  const s = viewer.co.stream;
+  if (!s) return;
+  viewer.co.stream = null;
+  s.getTracks().forEach((t) => t.stop());
+  for (const c of viewer.co.calls.values()) { try { c.close(); } catch {} }
+  viewer.co.calls.clear();
+  removeFeedMedia(viewer.peer.id + '-screen');
+  if (viewer.conn && viewer.conn.open) viewer.conn.send({ type: 'co-stop' });
+  $('#coBtn').textContent = '📺 Én is streamelek';
+}
+$('#coBtn').addEventListener('click', toggleCoStream);
 
 function endViewer(text) {
   const o = $('#overlay');
   if (!o.classList.contains('hidden') && o.textContent === text) return;
+  viewer.joined = false;
+  stopCoStream();
+  for (const c of viewer.relayCalls.values()) { try { c.close(); } catch {} }
+  viewer.relayCalls.clear();
+  clearAllMedia();
+  stopLiveTimer();
   o.textContent = text;
   o.classList.remove('hidden');
-  $('#video').srcObject = null;
   addChat(null, text);
   if (viewer.peer && !viewer.peer.destroyed) viewer.peer.destroy();
 }
 
-function startViewerStats(pc) {
+function startViewerStats() {
   const el = $('#stats');
   let prev = null;
-  const timer = setInterval(async () => {
-    if (!pc || pc.connectionState === 'closed') { clearInterval(timer); el.textContent = ''; return; }
-    if (!$('#showStats').checked) { el.textContent = ''; return; }
+  let prevPc = null;
+  setInterval(async () => {
+    const m = media.get(selectedFeed);
+    const pc = m && m.call && m.call.peerConnection;
+    if (!pc || pc.connectionState === 'closed' || !$('#showStats').checked) { el.textContent = ''; return; }
+    if (pc !== prevPc) { prev = null; prevPc = pc; }
     const stats = await pc.getStats();
     let codec = '';
     let rtp = null;
@@ -814,54 +1683,64 @@ function startViewerStats(pc) {
     stats.forEach((r) => {
       if (r.type === 'candidate-pair' && r.nominated && r.currentRoundTripTime != null) rtt = ` · ping ${Math.round(r.currentRoundTripTime * 1000)} ms`;
     });
-    el.textContent = `${rtp.frameWidth || '?'}×${rtp.frameHeight || '?'} @ ${Math.round(rtp.framesPerSecond || 0)} fps · ${mbps.toFixed(1)} Mbps · ${codec}${rtt}\nelveszett csomag: ${rtp.packetsLost || 0}`;
+    const via = selectedFeed === HOST_SCREEN && m.call.peer !== PREFIX + viewer.code ? ' · továbbadással' : '';
+    el.textContent = `${rtp.frameWidth || '?'}×${rtp.frameHeight || '?'} @ ${Math.round(rtp.framesPerSecond || 0)} fps · ${mbps.toFixed(1)} Mbps · ${codec}${rtt}${via}\nelveszett csomag: ${rtp.packetsLost || 0}`;
   }, 1000);
 }
 
 $('#joinBtn').addEventListener('click', startViewer);
 $('#viewerName').addEventListener('keydown', (e) => { if (e.key === 'Enter') startViewer(); });
+$('#viewerPw').addEventListener('keydown', (e) => { if (e.key === 'Enter') startViewer(); });
 $('#goJoinBtn').addEventListener('click', () => {
   const code = $('#joinCode').value.trim().toLowerCase();
   if (code) location.search = '?room=' + encodeURIComponent(code);
 });
 $('#joinCode').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#goJoinBtn').click(); });
-// hangerő (a néző saját hangereje, megjegyezzük)
+
+// ---------- hangerő (a néző saját hangereje, megjegyezzük) ----------
 const vol = {
   level: localStorage.getItem('hl-volume') != null ? +localStorage.getItem('hl-volume') : 100,
   muted: localStorage.getItem('hl-muted') === '1',
+  blocked: false, // a böngésző nem engedte hanggal indítani
 };
 function updateVolumeUi() {
-  const v = $('#video');
-  const muted = v.muted || vol.level === 0;
+  const muted = vol.muted || vol.blocked || vol.level === 0;
   $('#volume').value = vol.level;
   $('#volumeLabel').textContent = muted ? 'néma' : vol.level + '%';
   $('#muteBtn').textContent = muted ? '🔇' : vol.level < 40 ? '🔈' : vol.level < 75 ? '🔉' : '🔊';
 }
 function applyVolume() {
-  if (host.stream) return; // a streamer saját előnézete mindig néma
-  const v = $('#video');
-  v.volume = vol.level / 100;
-  v.muted = vol.muted;
+  for (const m of media.values()) {
+    if (!m.video) continue;
+    if (m.local) { m.video.muted = true; continue; }
+    m.video.volume = vol.level / 100;
+    // egy nagy nézetben csak a kiválasztott stream szól, egymás mellett mind
+    m.video.muted = vol.muted || vol.blocked || (layout !== 'grid' && m.feed.id !== selectedFeed);
+  }
   localStorage.setItem('hl-volume', vol.level);
   localStorage.setItem('hl-muted', vol.muted ? '1' : '0');
   updateVolumeUi();
 }
+function playAll() {
+  for (const m of media.values()) if (m.video) m.video.play().catch(() => {});
+}
 function setVolume(level) {
   vol.level = Math.max(0, Math.min(100, Math.round(level)));
   if (vol.level > 0) vol.muted = false;
+  vol.blocked = false;
   applyVolume();
-  $('#video').play().catch(() => {});
+  playAll();
 }
 function toggleMute() {
-  const v = $('#video');
-  if (v.muted || vol.muted) {
+  if (vol.muted || vol.blocked) {
     vol.muted = false;
+    vol.blocked = false;
     if (vol.level === 0) vol.level = 50;
   } else {
     vol.muted = true;
   }
   applyVolume();
-  v.play().catch(() => {});
+  playAll();
 }
 $('#volume').addEventListener('input', (e) => setVolume(+e.target.value));
 $('#muteBtn').addEventListener('click', toggleMute);
@@ -885,7 +1764,6 @@ $('#fsBtn').addEventListener('click', () => {
   if (document.fullscreenElement) document.exitFullscreen();
   else w.requestFullscreen();
 });
-$('#video').addEventListener('dblclick', () => $('#fsBtn').click());
 
 // ---------- EMOJI REAKCIÓK ----------
 const EMOJIS = ['🔥', '😂', '👏', '😮', '❤️', '💀', '🎉', '👀'];
@@ -997,7 +1875,7 @@ $('#chatForm').addEventListener('submit', (e) => {
   input.value = '';
   if (host.stream) {
     addChat(host.name + ' (streamer)', text);
-    broadcast({ type: 'chat', name: host.name + ' (streamer)', text });
+    broadcast({ type: 'chat', name: host.name + ' (streamer)', text, from: 'host' });
   } else if (viewer.conn && viewer.conn.open) {
     viewer.conn.send({ type: 'chat', text });
   }
@@ -1008,12 +1886,19 @@ window.addEventListener('beforeunload', () => {
 });
 
 // ---------- indulás ----------
+$('#streamTitle').value = localStorage.getItem('hl-title') || '';
+$('#relayOk').checked = localStorage.getItem('hl-relay') === '1';
+try {
+  const t = JSON.parse(localStorage.getItem('hl-turn') || '{}');
+  if (t.urls) { $('#turnUrl').value = t.urls; $('#turnUser').value = t.username || ''; $('#turnPass').value = t.credential || ''; }
+} catch {}
 const room = params.get('room');
 if (room) {
   viewer.code = room.toLowerCase().replace(/[^a-z0-9]/g, '');
   $('#joinRoomLabel').textContent = viewer.code;
   show('join');
   $('#viewerName').focus();
+  probeRoom();
 } else {
   show('home');
 }
