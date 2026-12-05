@@ -130,7 +130,17 @@
           </div>
           <small class="desc">Nem kötelező. Ha valaki szigorú NAT/tűzfal (céges háló, egyes mobilnetek) miatt nem tud csatlakozni, a beépített ingyenes PeerJS TURN segít. Ha az sem elég vagy lassú, itt megadhatsz sajátot (pl. ingyenes fiók a metered.ca oldalon). A nézők is megkapják.</small>
         </details>
+        <div class="homeLink">
+          <div class="hlTop"><span>🔗 A szobád linkje – előre is elküldheted, a haverok megvárják az indulást:</span></div>
+          <div class="row">
+            <span id="homeCode" class="roomCode" title="Szoba kód">…</span>
+            <input id="homeLink" readonly>
+            <button id="homeCopy" type="button">Másolás</button>
+            <button id="homeNewCode" type="button" title="Új szoba kódot kérek (a régi link nem fog működni)">🎲 Új kód</button>
+          </div>
+        </div>
         <button id="startBtn" class="primary">Stream indítása</button>
+        <p class="hint hidden" id="noShareHint">Ezen az eszközön (pl. telefonon) a böngésző nem tud képernyőt megosztani, de nézni lehet.</p>
       </div>
       <div class="card">
         <h3>👀 Nézek</h3>
@@ -214,6 +224,18 @@
         <dd>Rövid hang szól, ha valaki ír vagy belép/kilép, így játék közben is észreveszed. A nézőlista mellett ki- és bekapcsolható.</dd>
         <dt>⏱ Cím és időzítő</dt>
         <dd>A stream címe és az eltelt idő fent látszik. A nézők a belépés előtt is látják, ki streamel, mi a cím, mióta megy és hányan nézik. A címet stream közben a <b>✏️ Cím</b> gombbal írhatod át.</dd>
+        <dt>⏸ Szünet / privát mód</dt>
+        <dd>Ha el kell menned, vagy olyat csinálsz, amit nem akarsz mutatni (jelszó, üzenetek), nyomd meg a <b>⏸ Szünet</b> gombot (billentyű: <b>B</b>). A nézők egy elmosott állóképet látnak „Mindjárt jövök” felirattal, a hangod nem megy ki, a kamera is eltűnik. A kapcsolat megmarad, a <b>▶ Folytatás</b> után azonnal megy tovább.</dd>
+        <dt>🎬 Klip</dt>
+        <dd>Az első kattintás bekapcsolja a klip módot: ettől kezdve a háttérben mindig ott van a legutóbbi kb. 30 másodperc. Ha valami jó történt, nyomd meg újra (vagy a <b>C</b> billentyűt), és elmenti videóként. A nézők is használhatják. A <b>✕</b> kikapcsolja (kicsit kíméli a gépet).</dd>
+        <dt>🔗 Állandó link, várószoba</dt>
+        <dd>A szobád kódja megmarad, így a linket már a stream előtt elküldheted. Aki korábban nyitja meg, az megvárja az indulást, és magától bejut. Új kódot a <b>🎲 Új kód</b> gombbal kérhetsz.</dd>
+        <dt>🔄 Automatikus újracsatlakozás</dt>
+        <dd>Ha egy nézőnél elmegy a net egy kicsit, magától visszalép. Ha a streamer véletlenül újratölti vagy bezárja az oldalt, a nézők 15 percig várnak rá, és amint újra elindítja a streamet, visszakerülnek.</dd>
+        <dt>💬 Chat</dt>
+        <dd>Minden üzenet mellett ott az időpont. Ha valaki a nevedet írja <b>@</b>-cal (pl. <b>@Peti</b>), az üzenet kiemelve jelenik meg, és külön hang szól. A streamer üzenetei narancssárgák 🎥 jellel, a linkekre rá lehet kattintani.</dd>
+        <dt>📱 Telefonon</dt>
+        <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
     </details>
 
@@ -285,6 +307,7 @@
         <div id="overlay" class="overlay">Kapcsolódás…</div>
         <div id="reactLayer" class="reactLayer corner"></div>
         <div id="stats" class="stats"></div>
+        <div id="pauseBadge" class="pauseBadge hidden">⏸ SZÜNET – a nézők a „Mindjárt jövök” képet látják, hang nélkül</div>
       </div>
       <div class="bar">
         <div id="hostBar" class="hidden">
@@ -299,7 +322,9 @@
             <select id="liveFps"></select>
           </label>
           <button id="camBtn" title="Webkamera kis ablakban a kép sarkában">📷 Kamera</button>
+          <button id="pauseBtn" title="Szünet: a nézők a „Mindjárt jövök” képet látják, hang nincs (B)">⏸ Szünet</button>
           <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
+          <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="shotBtnHost" title="Képernyőkép (P)">📸</button>
           <button id="lockBtn" title="Új nézők ne tudjanak belépni">🔓 Nyitott</button>
           <button id="titleBtn" title="Stream címének módosítása">✏️ Cím</button>
@@ -311,6 +336,7 @@
           <span id="volumeLabel" class="volLabel">100%</span>
           <button id="fsBtn">⛶ Teljes képernyő</button>
           <button id="shotBtn" title="Képernyőkép teljes felbontásban (P)">📸 Kép</button>
+          <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="camHideBtn" class="hidden" title="A streamer kamerájának elrejtése">📷 Kamera elrejtése</button>
           <button id="coBtn" title="A te képernyődet is látják a többiek">📺 Én is streamelek</button>
           <label class="check"><input type="checkbox" id="showStats" checked> Statisztika</label>

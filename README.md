@@ -24,6 +24,12 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Társ-streamelés: a nézők is megoszthatják a képernyőjüket, egymás mellett is nézhető
 - Továbbadás sok nézőhöz: a nézők egy része egy másik nézőtől kapja a képet
 - Hangjelzés új üzenetnél, belépésnél
+- Szünet / privát mód (B): a nézők „Mindjárt jövök” képet látnak, hang nélkül
+- Klip (C): a legutóbbi kb. 30 mp mentése videóként, a nézőknél is
+- Állandó szoba link, amit előre el lehet küldeni; a korán érkezők várószobában várnak, és maguktól belépnek
+- Automatikus újracsatlakozás: net-kiesés után a néző magától visszalép, és ha a streamer újratölti az oldalt, a nézők megvárják (15 percig)
+- Chat: időbélyeg, @név kiemelés külön hanggal, a streamer üzenetei más színnel, kattintható linkek
+- Telefonról is nézhető (streamelni csak gépről lehet)
 - NAT/tűzfal: beépített ingyenes PeerJS TURN, plusz saját TURN szerver megadható
 
 ## Kirakás GitHub Pages-re
