@@ -111,7 +111,7 @@
         <label>Szoba kód <input id="joinCode" maxlength="12" placeholder="pl. k7m2xq"></label>
         <button id="goJoinBtn">Tovább</button>
         <p class="hint">A streamer a stream indítása után egy kódot és egy linket kap. Ha linket kaptál, csak nyisd meg, ide nem kell semmit beírni.</p>
-        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő.</p>
+        <p class="hint"><b>Néző gyorsbillentyűk:</b> M = némítás, ↑/↓ = hangerő, F = teljes képernyő, görgő a videón = hangerő, 1–8 = emoji reakció.</p>
       </div>
     </div>
 
@@ -224,6 +224,7 @@
       <div class="videoWrap">
         <video id="video" autoplay playsinline></video>
         <div id="overlay" class="overlay">Kapcsolódás…</div>
+        <div id="reactLayer" class="reactLayer"></div>
         <div id="stats" class="stats"></div>
       </div>
       <div class="bar">
@@ -252,6 +253,7 @@
     <aside class="side">
       <div class="viewers"><b>Nézők (<span id="viewerCount">0</span>)</b><ul id="viewerList"></ul></div>
       <div id="chat" class="chat"></div>
+      <div id="reactions" class="reactions" title="Reakció küldése (billentyű: 1–8)"></div>
       <form id="chatForm"><input id="chatInput" maxlength="300" placeholder="Írj valamit…" autocomplete="off"><button>Küld</button></form>
     </aside>
   </section>

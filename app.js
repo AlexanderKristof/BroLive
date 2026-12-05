@@ -605,6 +605,7 @@ function openHostPeer() {
       syncViewers();
     });
     conn.on('data', (msg) => {
+      if (msg && msg.type === 'react') { hostOnReact(conn.peer, msg.e); return; }
       if (!msg || msg.type !== 'chat') return;
       const v = host.viewers.get(conn.peer);
       const text = String(msg.text || '').slice(0, 300);
@@ -747,6 +748,7 @@ function startViewer() {
       else if (msg.type === 'chat') addChat(msg.name, msg.text);
       else if (msg.type === 'sys') addChat(null, msg.text);
       else if (msg.type === 'viewers') renderViewers(msg.list);
+      else if (msg.type === 'react') { if (msg.from !== (viewer.peer && viewer.peer.id)) showReaction(msg.e, msg.name); }
       else if (msg.type === 'end') endViewer('A stream véget ért.');
     });
     conn.on('close', () => endViewer('A kapcsolat megszakadt.'));
@@ -884,6 +886,101 @@ $('#fsBtn').addEventListener('click', () => {
   else w.requestFullscreen();
 });
 $('#video').addEventListener('dblclick', () => $('#fsBtn').click());
+
+// ---------- EMOJI REAKCIÓK ----------
+const EMOJIS = ['🔥', '😂', '👏', '😮', '❤️', '💀', '🎉', '👀'];
+const MAX_FLOATING = 40;
+
+function showReaction(e, name) {
+  if (!EMOJIS.includes(e)) return;
+  const layer = $('#reactLayer');
+  if (layer.childElementCount >= MAX_FLOATING) layer.firstElementChild.remove();
+  const el = document.createElement('div');
+  el.className = 'react';
+  el.style.left = 8 + Math.random() * 80 + '%';
+  el.style.setProperty('--sway', (Math.random() * 60 - 30).toFixed(0) + 'px');
+  const em = document.createElement('span');
+  em.className = 'e';
+  em.textContent = e;
+  el.append(em);
+  if (name) {
+    const n = document.createElement('span');
+    n.className = 'n';
+    n.textContent = name;
+    el.append(n);
+  }
+  el.addEventListener('animationend', () => el.remove());
+  layer.append(el);
+}
+
+// Spam elleni fék ("token vödör"): egyszerre REACT_BURST reakciót lehet gyorsan küldeni,
+// utána csak REACT_REFILL_MS-enként jön vissza egy. Rövid ideig lehet spamelni, sokáig nem.
+const REACT_BURST = 6;
+const REACT_REFILL_MS = 1000;
+function makeBucket(cap, refillMs) {
+  return { cap, refillMs, tokens: cap, t: Date.now() };
+}
+function bucketRefill(b) {
+  const now = Date.now();
+  b.tokens = Math.min(b.cap, b.tokens + (now - b.t) / b.refillMs);
+  b.t = now;
+}
+function bucketTake(b) {
+  bucketRefill(b);
+  if (b.tokens < 1) return false;
+  b.tokens -= 1;
+  return true;
+}
+
+// streamer: ő is betartatja (kicsit engedékenyebben a hálózati késés miatt), és továbbküldi
+const reactBuckets = new Map();
+function hostOnReact(peerId, e) {
+  const v = host.viewers.get(peerId);
+  if (!v || !EMOJIS.includes(e)) return;
+  if (!reactBuckets.has(peerId)) reactBuckets.set(peerId, makeBucket(REACT_BURST + 1, REACT_REFILL_MS * 0.8));
+  if (!bucketTake(reactBuckets.get(peerId))) return;
+  showReaction(e, v.name);
+  broadcast({ type: 'react', e, name: v.name, from: peerId });
+}
+
+const myBucket = makeBucket(REACT_BURST, REACT_REFILL_MS);
+let lastReact = 0;
+function updateReactButtons() {
+  bucketRefill(myBucket);
+  const empty = myBucket.tokens < 1;
+  document.querySelectorAll('#reactions button').forEach((b) => b.classList.toggle('cool', empty));
+  if (empty) setTimeout(updateReactButtons, 100);
+}
+function sendReaction(e) {
+  if (!host.stream && !(viewer.conn && viewer.conn.open)) return;
+  const now = Date.now();
+  if (now - lastReact < 120) return; // ne lehessen egy kattintással kettőt
+  if (!bucketTake(myBucket)) { updateReactButtons(); return; }
+  lastReact = now;
+  if (host.stream) {
+    showReaction(e, host.name + ' (streamer)');
+    broadcast({ type: 'react', e, name: host.name + ' (streamer)', from: 'host' });
+  } else if (viewer.conn && viewer.conn.open) {
+    showReaction(e, viewer.name);
+    viewer.conn.send({ type: 'react', e });
+  }
+  updateReactButtons();
+}
+
+EMOJIS.forEach((e, i) => {
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = e;
+  b.title = `${e} (${i + 1})`;
+  b.addEventListener('click', () => sendReaction(e));
+  $('#reactions').append(b);
+});
+document.addEventListener('keydown', (ev) => {
+  if ($('#live').classList.contains('hidden') || ev.ctrlKey || ev.altKey || ev.metaKey) return;
+  if (ev.target instanceof Element && ev.target.matches('input, textarea, select')) return;
+  const i = '12345678'.indexOf(ev.key);
+  if (i >= 0) sendReaction(EMOJIS[i]);
+});
 
 // ---------- CHAT ----------
 $('#chatForm').addEventListener('submit', (e) => {
