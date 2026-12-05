@@ -1,0 +1,114 @@
+<!DOCTYPE html>
+<html lang="hu">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BroLive</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+</head>
+<body>
+  <header>
+    <a href="./" class="logo">● BroLive</a>
+    <span class="tagline">Képernyő-stream a haveroknak, P2P, felbontás-limit nélkül</span>
+  </header>
+
+  <!-- Kezdőlap -->
+  <section id="home" class="panel hidden">
+    <h2>Mit szeretnél?</h2>
+    <div class="cards">
+      <div class="card">
+        <h3>🎥 Live-olok</h3>
+        <label>Neved <input id="hostName" maxlength="24" placeholder="pl. Sanyi"></label>
+        <div class="grid">
+          <label>Felbontás
+            <select id="resolution">
+              <option value="native" selected>Natív (teljes)</option>
+              <option value="2160">2160p (4K)</option>
+              <option value="1440">1440p</option>
+              <option value="1080">1080p</option>
+              <option value="720">720p</option>
+            </select>
+          </label>
+          <label>FPS
+            <select id="fps">
+              <option>30</option>
+              <option selected>60</option>
+              <option>120</option>
+              <option>144</option>
+            </select>
+          </label>
+          <label>Bitráta / néző
+            <select id="bitrate">
+              <option value="4">4 Mbps</option>
+              <option value="8">8 Mbps</option>
+              <option value="15" selected>15 Mbps</option>
+              <option value="25">25 Mbps</option>
+              <option value="40">40 Mbps</option>
+              <option value="80">80 Mbps</option>
+            </select>
+          </label>
+          <label>Tartalom
+            <select id="hint">
+              <option value="motion" selected>Játék / mozgás (FPS-t tartja)</option>
+              <option value="detail">Szöveg / kód (élességet tartja)</option>
+            </select>
+          </label>
+        </div>
+        <label class="check"><input type="checkbox" id="withAudio" checked> Rendszerhang megosztása</label>
+        <button id="startBtn" class="primary">Stream indítása</button>
+        <p class="hint">Minden néző közvetlenül a te gépedhez csatlakozik, így a feltöltési sávszélességed kell: kb. bitráta × nézők száma.</p>
+      </div>
+      <div class="card">
+        <h3>👀 Nézek</h3>
+        <label>Szoba kód <input id="joinCode" maxlength="12" placeholder="pl. k7m2xq"></label>
+        <button id="goJoinBtn">Tovább</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- Néző csatlakozás -->
+  <section id="join" class="panel hidden">
+    <h2>Csatlakozás: <span id="joinRoomLabel"></span></h2>
+    <label>Neved <input id="viewerName" maxlength="24" placeholder="pl. Peti"></label>
+    <button id="joinBtn" class="primary">Belépés</button>
+  </section>
+
+  <!-- Stream nézet (közös) -->
+  <section id="live" class="hidden">
+    <div class="stage">
+      <div class="videoWrap">
+        <video id="video" autoplay playsinline></video>
+        <div id="overlay" class="overlay">Kapcsolódás…</div>
+        <div id="stats" class="stats"></div>
+      </div>
+      <div class="bar">
+        <div id="hostBar" class="hidden">
+          <span>Link: </span><input id="shareLink" readonly>
+          <button id="copyBtn">Másolás</button>
+          <label>Bitráta
+            <select id="liveBitrate"></select>
+          </label>
+          <label>FPS
+            <select id="liveFps"></select>
+          </label>
+          <button id="stopBtn" class="danger">Stream leállítása</button>
+        </div>
+        <div id="viewerBar" class="hidden">
+          <button id="unmuteBtn" class="hidden">🔊 Hang bekapcsolása</button>
+          <button id="fsBtn">⛶ Teljes képernyő</button>
+          <label class="check"><input type="checkbox" id="showStats" checked> Statisztika</label>
+        </div>
+      </div>
+    </div>
+    <aside class="side">
+      <div class="viewers"><b>Nézők (<span id="viewerCount">0</span>)</b><ul id="viewerList"></ul></div>
+      <div id="chat" class="chat"></div>
+      <form id="chatForm"><input id="chatInput" maxlength="300" placeholder="Írj valamit…" autocomplete="off"><button>Küld</button></form>
+    </aside>
+  </section>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="app.js"></script>
+</body>
+</html>
