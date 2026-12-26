@@ -290,6 +290,8 @@
         <dd>A kezdőlapon stream előtt megmérheted a feltöltésedet, és megmutatja, melyik bitrátánál hány néző fér bele.</dd>
         <dt>🏁 Alacsony késés · 🎚 Kiegyenlítés · 🌗 Kép (nézőknél)</dt>
         <dd><b>🏁 Alacsony késés</b>: a lehető legkisebb pufferrel játssza le a streamet (kicsit akadozóbb lehet). <b>🎚 Kiegyenlítés</b>: a halk részeket felhúzza, a hangosakat (robbanás, kiabálás) lefogja. <b>🌗 Kép</b>: fényerő, kontraszt, telítettség és élesítés – csak nálad változik, a streamerét nem érinti.</dd>
+        <dt>📱 Telefon mint kamera</dt>
+        <dd>Stream közben <b>📷 Kamera → 📱 Telefon kamerája</b>, olvasd be a QR kódot a telefonoddal, és nyomd meg a <b>Kamera indítása</b> gombot. A telefon képe kis ablakban megy a stream mellett, a játékot továbbra is a gépről streameled. Hang nem megy a telefonról. Ha a gép és a telefon ugyanazon a wifin van, általában a legsimább. A ⏳ késleltetés a kamerára nem vonatkozik, az élőben megy.</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -349,6 +351,19 @@
     <button id="joinBtn" class="primary">Belépés</button>
   </section>
 
+  <!-- Telefon mint kamera -->
+  <section id="phoneCam" class="panel narrow hidden">
+    <h2>📱 Telefon mint kamera</h2>
+    <video id="pcamVideo" class="pcamVideo" autoplay playsinline muted></video>
+    <div id="pcamStatus" class="pcamStatus" role="status">Nyomd meg a gombot, és engedélyezd a kamerát.</div>
+    <button id="pcamStart" class="primary">Kamera indítása</button>
+    <div id="pcamLive" class="camPick hidden">
+      <button id="pcamFlip">🔄 Elő- / hátlapi kamera</button>
+      <button id="pcamStop">⏹ Leállítás</button>
+    </div>
+    <p class="hint">Hang nem megy ki a telefonról. Hagyd nyitva ezt a lapot, és ne zárd le a képernyőt, különben megáll a kép. Vízszintesen tartva szélesebb a kép.</p>
+  </section>
+
   <!-- Stream nézet (közös) -->
   <section id="live" class="hidden">
     <div class="stage">
@@ -402,7 +417,7 @@
           <button id="monitorBtn" title="Belehallgatás: azt hallod, amit a nézők (fejhallgatóval használd)">🎧</button>
           <button id="autoQBtn" title="Automatikus minőség: ha a nézőknél akad a kép, magától lejjebb veszi a bitrátát, ha javul, visszaemeli">📶 Auto</button>
           <span id="outVolBox" class="outVol" title="Mennyire hangosan halljak a nézők a játék/rendszer hangját (kattints a %-ra: vissza 100%-ra)">🎵<input type="range" id="outVol" min="0" max="200" step="5" value="100"><span id="outVolLabel" class="volLabel">100%</span></span>
-          <button id="camBtn" title="Webkamera kis ablakban a kép sarkában">📷 Kamera</button>
+          <button id="camBtn" title="Webkamera vagy a telefonod kamerája kis ablakban a kép sarkában">📷 Kamera</button>
           <button id="pauseBtn" title="Szünet: a nézők a „Mindjárt jövök” képet látják, hang nincs (B)">⏸ Szünet</button>
           <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>

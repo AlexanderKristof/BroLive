@@ -20,7 +20,7 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Gyors beállítások (játék, film, böngésző, asztal), magyarázat minden beállításhoz, sötét/világos téma
 - Stream cím és időzítő; a nézők belépés előtt is látják, mi megy
 - Jelszavas szoba, szoba lezárása, néző kirúgása
-- Webkamera kis ablakban, felvétel a saját gépre (MP4/WebM), képernyőkép (PNG)
+- Webkamera vagy a telefon kamerája (QR kóddal csatlakoztatva) kis ablakban, felvétel a saját gépre (MP4/WebM), képernyőkép (PNG)
 - Társ-streamelés: a nézők is megoszthatják a képernyőjüket, egymás mellett is nézhető
 - Továbbadás sok nézőhöz: a nézők egy része egy másik nézőtől kapja a képet
 - Hangjelzés új üzenetnél, belépésnél

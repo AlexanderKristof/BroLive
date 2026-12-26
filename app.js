@@ -11,7 +11,7 @@ const FPS_LIST = [30, 60, 120, 144];
 
 // ---------- közös segédek ----------
 function show(id) {
-  for (const s of ['home', 'join', 'live']) $('#' + s).classList.toggle('hidden', s !== id);
+  for (const s of ['home', 'join', 'live', 'phoneCam']) $('#' + s).classList.toggle('hidden', s !== id);
 }
 let toastTimer;
 function toast(msg) {
@@ -887,6 +887,7 @@ function denyConn(conn, reason) {
 
 function hostOnConnect(conn) {
   const md = conn.metadata || {};
+  if (md.cam) return onPhoneConnect(conn, md.cam);
   if (md.probe) {
     // csak benéz: cím, nézők száma, kell-e jelszó
     conn.send(roomInfo());
@@ -1124,6 +1125,7 @@ function stopHost() {
   if (host.rawVideo) { host.rawVideo.removeEventListener('ended', onRawEnded); host.rawVideo.stop(); host.rawVideo = null; }
   host.stream = null;
   stopSoundShare();
+  dropPhone();
   if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
   stopAppAudio();
   clearAllMedia();
@@ -1391,22 +1393,32 @@ function setPaused(on) {
 }
 $('#pauseBtn').addEventListener('click', () => setPaused(!host.paused));
 
-async function toggleCam() {
-  if (!host.stream) return;
-  if (host.cam) {
-    host.cam.getTracks().forEach((t) => t.stop());
-    host.cam = null;
-    for (const v of host.viewers.values()) {
-      const c = v.calls.get(HOST_CAM);
-      if (c) { try { c.close(); } catch {} v.calls.delete(HOST_CAM); }
-    }
-    removeFeedMedia(HOST_CAM);
-    broadcastFeeds();
-    $('#camBtn').textContent = '📷 Kamera';
-    return;
+// a kamera képe a gép webkamerájából vagy egy telefonról jön; a nézők felé mindkettő ugyanúgy megy
+function dropCam() {
+  if (!host.cam) return;
+  host.cam.getTracks().forEach((t) => t.stop());
+  host.cam = null;
+  for (const v of host.viewers.values()) {
+    const c = v.calls.get(HOST_CAM);
+    if (c) { try { c.close(); } catch {} v.calls.delete(HOST_CAM); }
   }
+  removeFeedMedia(HOST_CAM);
+  broadcastFeeds();
+  $('#camBtn').textContent = '📷 Kamera';
+}
+function setCam(stream) {
+  dropCam();
+  host.cam = stream;
+  stream.getVideoTracks()[0].contentHint = 'motion';
+  setFeedStream({ id: HOST_CAM, kind: 'cam', name: host.name, local: true }, stream);
+  for (const id of host.viewers.keys()) callFeed(id, HOST_CAM, stream, CAM_BITRATE);
+  broadcastFeeds();
+  $('#camBtn').textContent = '📷 Kamera ki';
+}
+async function startWebcam() {
+  let s;
   try {
-    host.cam = await navigator.mediaDevices.getUserMedia({
+    s = await navigator.mediaDevices.getUserMedia({
       video: { width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
       audio: false,
     });
@@ -1414,11 +1426,114 @@ async function toggleCam() {
     toast('A kamerát nem sikerült elindítani: ' + e.name);
     return;
   }
-  host.cam.getVideoTracks()[0].contentHint = 'motion';
-  setFeedStream({ id: HOST_CAM, kind: 'cam', name: host.name, local: true }, host.cam);
-  for (const id of host.viewers.keys()) callFeed(id, HOST_CAM, host.cam, CAM_BITRATE);
-  broadcastFeeds();
-  $('#camBtn').textContent = '📷 Kamera ki';
+  if (!host.stream) { s.getTracks().forEach((t) => t.stop()); return; }
+  dropPhone('off');
+  setCam(s);
+}
+function toggleCam() {
+  if (!host.stream) return;
+  if (host.cam) { dropPhone('off'); dropCam(); return; }
+  openModal((b) => {
+    b.append(el('h3', '📷 Melyik kamera?'));
+    const row = el('div', null, 'camPick');
+    const pc = el('button', '💻 Webkamera a gépen');
+    const ph = el('button', '📱 Telefon kamerája', 'primary');
+    pc.type = ph.type = 'button';
+    pc.addEventListener('click', () => { closeModal(); startWebcam(); });
+    ph.addEventListener('click', openPhoneCam);
+    row.append(pc, ph);
+    b.append(row);
+  });
+}
+
+// --- telefon mint kamera: a telefon a QR kóddal megnyit egy lapot, és közvetlenül a streamer gépének küldi a képét ---
+const phone = { conn: null, call: null };
+function randomKey() {
+  return [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function phoneKey(renew) {
+  let k = localStorage.getItem('hl-camkey');
+  if (renew || !/^[0-9a-f]{32}$/.test(k || '')) { k = randomKey(); localStorage.setItem('hl-camkey', k); }
+  return k;
+}
+function phoneUrl() {
+  const u = new URL(location.href);
+  u.search = '?cam=' + host.code;
+  u.hash = 'k=' + phoneKey(); // a # utáni rész nem jut el a webszerverhez
+  return u.toString();
+}
+let qrLib = null;
+function loadQr() {
+  if (!qrLib) {
+    qrLib = new Promise((ok, bad) => {
+      const s = document.createElement('script');
+      s.src = 'https://unpkg.com/qrcode-generator@1.4.4/qrcode.js';
+      s.integrity = 'sha384-8FWZA6BGMXhsfO+BLtrJK0We6gg5o1JyO8xQm6peWDEUs17ACA5ziE/NIAkl9z2k';
+      s.crossOrigin = 'anonymous';
+      s.onload = ok;
+      s.onerror = () => { qrLib = null; bad(new Error('qr')); };
+      document.head.append(s);
+    });
+  }
+  return qrLib;
+}
+function openPhoneCam() {
+  openModal((b) => {
+    b.append(el('h3', '📱 Telefon kamerája'), el('p', 'Olvasd be a telefonod kamerájával, majd a megnyíló lapon nyomd meg a „Kamera indítása” gombot. A kép kis ablakban jelenik meg a streamen.'));
+    const qr = el('div', 'QR kód készül…', 'camQr');
+    b.append(qr);
+    const url = phoneUrl();
+    loadQr().then(() => {
+      const q = window.qrcode(0, 'M');
+      q.addData(url);
+      q.make();
+      const img = document.createElement('img');
+      img.src = q.createDataURL(6, 24);
+      img.alt = 'QR kód a telefonos kamerához';
+      qr.textContent = '';
+      qr.append(img);
+    }).catch(() => { qr.textContent = 'A QR kód nem töltött be, küldd át magadnak a linket.'; });
+    const row = el('div', null, 'camPick');
+    const cp = el('button', '📋 Link másolása');
+    const re = el('button', '🎲 Új link');
+    cp.type = re.type = 'button';
+    re.title = 'A régi link többé nem működik';
+    cp.addEventListener('click', () => copyText(url, 'Link kimásolva – csak a saját telefonodra küldd!'));
+    re.addEventListener('click', () => { phoneKey(true); openPhoneCam(); });
+    row.append(cp, re);
+    b.append(row, el('p', 'Ez a link csak neked szól: aki megnyitja, kamerát tud küldeni a streamedbe. Legközelebb is ugyanez a link működik.', 'hint'));
+  });
+}
+function dropPhone(reason) {
+  const { conn, call } = phone;
+  phone.conn = phone.call = null;
+  if (conn) {
+    if (conn.open && reason) conn.send({ type: 'cam-end', reason });
+    setTimeout(() => { try { conn.close(); } catch {} }, 300);
+  }
+  if (call) { try { call.close(); } catch {} }
+}
+function onPhoneConnect(conn, key) {
+  if (!host.stream || key !== phoneKey()) {
+    conn.send({ type: 'cam-end', reason: key === phoneKey() ? 'wait' : 'key' }); // wait: jó a link, csak most nem megy stream
+    setTimeout(() => conn.close(), 500);
+    return;
+  }
+  dropPhone('other');
+  phone.conn = conn;
+  conn.on('close', () => { if (phone.conn === conn) { dropPhone(); dropCam(); addChat(null, '📱 A telefon kamerája lekapcsolódott.'); } });
+  conn.send({ type: 'cam-ok' });
+}
+function onPhoneCall(call) {
+  if (!phone.conn || phone.conn.peer !== call.peer) { call.close(); return; }
+  phone.call = call;
+  call.answer();
+  call.on('stream', (s) => {
+    if (phone.call !== call || host.cam === s || !s.getVideoTracks().length) return;
+    setCam(s);
+    if (!$('#modal').classList.contains('hidden') && document.querySelector('#modalBody .camQr')) closeModal();
+    addChat(null, '📱 A telefon kamerája csatlakozott.');
+  });
 }
 $('#camBtn').addEventListener('click', toggleCam);
 
@@ -1926,6 +2041,7 @@ $('#camHideBtn').addEventListener('click', () => { pipHidden = !pipHidden; updat
 // bejövő hívás (fő kép, kamera, társ-stream) – a streamernél és a nézőknél is
 function onIncomingCall(call) {
   const meta = call.metadata || {};
+  if (host.stream && meta.kind === 'phone') return onPhoneCall(call);
   const known = host.stream
     ? host.viewers.has(call.peer)
     : call.peer === PREFIX + viewer.code || viewer.memberIds.has(call.peer);
@@ -3884,6 +4000,129 @@ window.addEventListener('beforeunload', () => {
   if (viewer.conn && viewer.conn.open) viewer.leaving = true;
 });
 
+// ---------- TELEFON MINT KAMERA (a telefonon futó lap: ?cam=kód#k=kulcs) ----------
+const pcam = { code: '', key: '', peer: null, conn: null, call: null, stream: null, facing: 'user', on: false, retry: null, lock: null };
+function pcamStatus(text, live) {
+  $('#pcamStatus').textContent = text;
+  $('#pcamStatus').classList.toggle('live', !!live);
+}
+async function pcamOpen() {
+  if (pcam.stream) pcam.stream.getTracks().forEach((t) => t.stop()); // a legtöbb telefon egyszerre csak egy kamerát enged
+  pcam.stream = await navigator.mediaDevices.getUserMedia({
+    video: { facingMode: pcam.facing, width: { ideal: 1280 }, height: { ideal: 720 }, frameRate: { ideal: 30 } },
+    audio: false,
+  });
+  const t = pcam.stream.getVideoTracks()[0];
+  t.contentHint = 'motion';
+  $('#pcamVideo').srcObject = pcam.stream;
+  $('#pcamVideo').classList.toggle('mirror', pcam.facing === 'user');
+  const pc = pcam.call && pcam.call.peerConnection;
+  const sender = pc && pc.getSenders().find((x) => x.track && x.track.kind === 'video');
+  if (sender) await sender.replaceTrack(t);
+}
+async function pcamLock() {
+  try { if (navigator.wakeLock) pcam.lock = await navigator.wakeLock.request('screen'); } catch {}
+}
+function pcamRetry(text) {
+  if (!pcam.on) return;
+  pcamStatus(text);
+  clearTimeout(pcam.retry);
+  pcam.retry = setTimeout(pcamConnect, 4000);
+}
+function pcamHangUp() {
+  const { conn, call } = pcam;
+  pcam.conn = pcam.call = null;
+  if (call) { try { call.close(); } catch {} }
+  if (conn) { try { conn.close(); } catch {} }
+}
+function pcamPeer() {
+  if (pcam.peer && !pcam.peer.destroyed) return pcam.peer;
+  const peer = new Peer({ debug: 1, config: peerConfig(null) });
+  pcam.peer = peer;
+  peer.on('open', () => { if (pcam.on && !pcam.conn) pcamConnect(); });
+  peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected && pcam.on) peer.reconnect(); }, 2000); });
+  peer.on('error', (e) => {
+    if (e.type === 'peer-unavailable') { pcamHangUp(); pcamRetry('A stream még nem megy – várok rá…'); }
+    else if (!pcam.call) { pcamHangUp(); pcamRetry('Nincs kapcsolat, újrapróbálom…'); }
+  });
+  return peer;
+}
+function pcamConnect() {
+  clearTimeout(pcam.retry);
+  if (!pcam.on) return;
+  const peer = pcamPeer();
+  if (!peer.open) { pcamRetry('Kapcsolódás…'); return; }
+  pcamHangUp();
+  pcamStatus('Kapcsolódás…');
+  const conn = peer.connect(PREFIX + pcam.code, { metadata: { cam: pcam.key }, reliable: true });
+  pcam.conn = conn;
+  clearTimeout(pcam.retry);
+  pcam.retry = setTimeout(() => { if (pcam.conn === conn && !pcam.call) pcamConnect(); }, 12000);
+  conn.on('data', (msg) => {
+    if (pcam.conn !== conn || !msg) return;
+    if (msg.type === 'cam-ok') {
+      clearTimeout(pcam.retry);
+      const call = peer.call(PREFIX + pcam.code, pcam.stream, { metadata: { kind: 'phone' } });
+      pcam.call = call;
+      watchPc(call, (pc) => {
+        applySenderParams(pc, { bitrate: 4, fps: 30, hint: 'motion' });
+        pcamStatus('🔴 Adásban vagy – a kamerád megy a streambe', true);
+      });
+    } else if (msg.type === 'cam-end' && msg.reason === 'wait') {
+      pcamHangUp();
+      pcamRetry('A stream még nem megy – várok rá…');
+    } else if (msg.type === 'cam-end') {
+      pcamStop({ key: 'Ez a link már nem érvényes. Kérj újat a gépen: 📷 Kamera → 📱 Telefon kamerája.', other: 'Egy másik telefon vette át a kamerát.', off: 'A gépen kikapcsolták a kamerát.' }[msg.reason] || 'A kamera leállt.');
+    }
+  });
+  conn.on('close', () => { if (pcam.conn === conn) { pcamHangUp(); pcamRetry('Megszakadt, újracsatlakozom…'); } });
+}
+function pcamStop(text) {
+  pcam.on = false;
+  clearTimeout(pcam.retry);
+  pcamHangUp();
+  if (pcam.stream) pcam.stream.getTracks().forEach((t) => t.stop());
+  pcam.stream = null;
+  $('#pcamVideo').srcObject = null;
+  if (pcam.lock) { pcam.lock.release().catch(() => {}); pcam.lock = null; }
+  $('#pcamStart').classList.remove('hidden');
+  $('#pcamLive').classList.add('hidden');
+  pcamStatus(text || 'A kamera ki van kapcsolva.');
+}
+function pcamError(e) {
+  return e.name === 'NotAllowedError' ? 'Engedélyezd a kamerát a böngészőben, majd próbáld újra.' : 'A kamera nem indult el: ' + e.name;
+}
+$('#pcamStart').addEventListener('click', async () => {
+  $('#pcamStart').disabled = true;
+  try {
+    await pcamOpen();
+    pcam.on = true;
+    $('#pcamStart').classList.add('hidden');
+    $('#pcamLive').classList.remove('hidden');
+    pcamLock();
+    pcamConnect();
+  } catch (e) {
+    pcamStatus(pcamError(e));
+  }
+  $('#pcamStart').disabled = false;
+});
+$('#pcamStop').addEventListener('click', () => pcamStop());
+$('#pcamFlip').addEventListener('click', async () => {
+  $('#pcamFlip').disabled = true;
+  pcam.facing = pcam.facing === 'user' ? 'environment' : 'user';
+  try { await pcamOpen(); } catch (e) { pcamStop(pcamError(e)); }
+  $('#pcamFlip').disabled = false;
+});
+// képernyőzár vagy másik app után a telefon elveheti a kamerát: visszatéréskor újranyitjuk
+document.addEventListener('visibilitychange', async () => {
+  if (document.hidden || !pcam.on) return;
+  pcamLock();
+  const t = pcam.stream && pcam.stream.getVideoTracks()[0];
+  if (!t || t.readyState === 'ended') { try { await pcamOpen(); } catch (e) { pcamStop(pcamError(e)); } }
+});
+// álló telefonnál a kis ablak is álló legyen (a nézőknél is)
+$('#camPip').addEventListener('resize', (e) => e.target.classList.toggle('portrait', e.target.videoHeight > e.target.videoWidth));
+
 // ---------- indulás ----------
 $('#streamTitle').value = localStorage.getItem('hl-title') || '';
 $('#relayOk').checked = localStorage.getItem('hl-relay') === '1';
@@ -3892,7 +4131,12 @@ try {
   if (t.urls) { $('#turnUrl').value = t.urls; $('#turnUser').value = t.username || ''; $('#turnPass').value = t.credential || ''; }
 } catch {}
 const room = params.get('room');
-if (room) {
+const camCode = (params.get('cam') || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+if (camCode) {
+  pcam.code = camCode;
+  pcam.key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+  show('phoneCam');
+} else if (room) {
   viewer.code = room.toLowerCase().replace(/[^a-z0-9]/g, '');
   viewer.inv = (params.get('inv') || '').replace(/[^a-z0-9]/gi, '').slice(0, 32);
   $('#joinRoomLabel').textContent = viewer.code;
@@ -3904,7 +4148,7 @@ if (room) {
 }
 renderHomeLink();
 updateNotifyBtn();
-if (!room) { renderFriends(); probeFriends(); }
+if (!room && !camCode) { renderFriends(); probeFriends(); }
 // telefonon / régi böngészőben nincs képernyőmegosztás: csak nézni lehet
 if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
   $('#startBtn').disabled = true;

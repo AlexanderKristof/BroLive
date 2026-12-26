@@ -280,3 +280,13 @@ kbd { display: inline-block; min-width: 24px; text-align: center; padding: 2px 7
   .roomCode { font-size: 16px; letter-spacing: 2px; }
   .bar span:not(.roomCode):not(.volLabel) { display: none; }
 }
+.pip.portrait { aspect-ratio: 9 / 16; width: 12%; min-width: 80px; }
+.camPick { display: flex; flex-wrap: wrap; gap: 8px; margin: 10px 0; }
+.camPick.hidden { display: none; }
+.camPick button { flex: 1; min-width: 140px; }
+.camQr { display: flex; justify-content: center; margin: 10px 0; color: var(--muted); }
+.camQr img { width: 270px; max-width: 100%; border-radius: 8px; image-rendering: pixelated; }
+.pcamVideo { width: 100%; max-height: 55vh; background: #000; border-radius: 10px; object-fit: contain; }
+.pcamVideo.mirror { transform: scaleX(-1); }
+.pcamStatus { margin: 10px 0; color: var(--muted); }
+.pcamStatus.live { color: #30c552; font-weight: 600; }
