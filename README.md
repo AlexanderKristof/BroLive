@@ -44,6 +44,8 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Chat parancsok: /dobás, /érme, /választ (a streamer gépe sorsol)
 - Automatikus minőség: a bitráta a nézők csomagvesztése alapján csökken és nő vissza
 - Belehallgatás: a streamer hallja, mi megy ki a nézőknek
+- Képforrás: képernyő / ablak, vagy OBS virtuális kamera (simább, ha a böngésző felvétele laggol)
+- Statisztikában a valódi felvételi FPS és a kódolási idő
 - Gyors forrásváltás és képvágás stream közben
 - Késleltetés stream snipe ellen: 5 mp-től 15 percig (kép és hang együtt), indulás előtt „Indul … múlva” kártya
 - Egyszer használatos meghívó linkek, „csak meghívóval” mód

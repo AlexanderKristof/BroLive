@@ -537,6 +537,8 @@ const host = {
   rawVideo: null, // a megosztott ablak/képernyő eredeti videósávja (vágás előtt)
   crop: null, // { x, y, w, h } 0–1 arányban, vagy null
   cropPipe: null,
+  camOpts: null, // OBS virtuális kamera beállításai, ha az a képforrás
+  soundShare: null, // OBS módban a rendszerhanghoz kért megosztás (a képe nem megy ki)
   videoOpts: null, // a getDisplayMedia videó beállításai (forrásváltáshoz)
   inviteOnly: false,
   invites: new Map(), // token -> { by, byName, t }
@@ -739,23 +741,33 @@ async function startHost() {
     }
   }
 
-  let display;
+  let display = null;
+  let cam = null;
+  const obs = $('#videoSource').value === 'obs';
   try {
-    display = await navigator.mediaDevices.getDisplayMedia({
-      video,
-      audio,
-      systemAudio: 'include',
-      selfBrowserSurface: 'exclude',
-      surfaceSwitching: 'include',
-    });
+    if (!obs || audioSource === 'system') {
+      display = await navigator.mediaDevices.getDisplayMedia({
+        // OBS módban csak a hang kell belőle: apró, 1 fps-es kép, hogy ne terhelje a gépet
+        video: obs ? { width: { max: 320 }, height: { max: 180 }, frameRate: { max: 1 } } : video,
+        audio,
+        systemAudio: 'include',
+        selfBrowserSurface: 'exclude',
+        surfaceSwitching: 'include',
+      });
+    }
+    if (obs) cam = await openObsCam(video);
   } catch (e) {
     if (deviceAudio) deviceAudio.getTracks().forEach((t) => t.stop());
+    if (display) display.getTracks().forEach((t) => t.stop());
     stopAppAudio();
-    toast('Képernyőmegosztás megszakítva.');
+    toast(obs && (display || audioSource !== 'system') ? obsError(e) : 'Képernyőmegosztás megszakítva.');
     return;
   }
-  const rawAudio = deviceAudio ? deviceAudio.getAudioTracks() : display.getAudioTracks();
-  host.rawVideo = display.getVideoTracks()[0];
+  host.camOpts = cam ? cam.opts : null;
+  host.soundShare = cam ? display : null;
+  if (cam && display && !display.getAudioTracks().length) toast('Nem osztottál meg hangot, így a stream néma lesz.');
+  const rawAudio = deviceAudio ? deviceAudio.getAudioTracks() : display ? display.getAudioTracks() : [];
+  host.rawVideo = (cam ? cam.stream : display).getVideoTracks()[0];
   host.rawVideo.contentHint = host.hint;
   host.rawVideo.addEventListener('ended', onRawEnded);
   host.crop = null;
@@ -1111,6 +1123,7 @@ function stopHost() {
   if (host.cropPipe) { host.cropPipe.stop(); host.cropPipe = null; }
   if (host.rawVideo) { host.rawVideo.removeEventListener('ended', onRawEnded); host.rawVideo.stop(); host.rawVideo = null; }
   host.stream = null;
+  stopSoundShare();
   if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
   stopAppAudio();
   clearAllMedia();
@@ -1124,10 +1137,25 @@ function stopHost() {
 function startHostStats() {
   const el = $('#stats');
   const prev = new Map();
+  let cap = null; // { track, frames, t } – a ténylegesen felvett képkockák számlálója
   const timer = setInterval(async () => {
     if (!host.stream) { clearInterval(timer); el.textContent = ''; return; }
+    const raw = host.rawVideo;
+    let capFps = null;
+    let delivered = raw && raw.stats ? raw.stats.deliveredFrames : null;
+    if (delivered == null) {
+      // tartalék: a saját előnézet képkocka-számlálója
+      const pv = [...document.querySelectorAll('#feeds video')].find((x) => x.srcObject === host.stream);
+      if (pv) delivered = pv.getVideoPlaybackQuality().totalVideoFrames;
+    }
+    if (delivered != null) {
+      const now = performance.now();
+      if (cap && cap.track === raw && now > cap.t) capFps = Math.round((Math.max(0, delivered - cap.frames) * 1000) / (now - cap.t));
+      cap = { track: raw, frames: delivered, t: now };
+    }
+    let slowEnc = false;
     const s = (host.rawVideo || host.stream.getVideoTracks()[0]).getSettings();
-    const lines = [`Forrás: ${s.width}×${s.height} @ ${Math.round(s.frameRate || 0)} fps` + (host.crop ? ` · vágva: ${Math.round(s.width * host.crop.w)}×${Math.round(s.height * host.crop.h)}` : '') + (delay.sec ? ` · ⏳ ${delay.sec} mp késleltetés${delay.ready ? '' : ' (indul…)'}` : '')];
+    const lines = [`Forrás: ${s.width}×${s.height}` + (host.crop ? ` · vágva: ${Math.round(s.width * host.crop.w)}×${Math.round(s.height * host.crop.h)}` : '') + (delay.sec ? ` · ⏳ ${delay.sec} mp késleltetés${delay.ready ? '' : ' (indul…)'}` : '')];
     let total = 0;
     let relayed = 0;
     for (const [id, v] of host.viewers) {
@@ -1137,11 +1165,19 @@ function startHostStats() {
       if (!pc) continue;
       const stats = await pc.getStats();
       stats.forEach((r) => {
+        // ha a böngésző nem ad sáv-statisztikát, a küldő bemenetéből olvassuk ki (késleltetésnél az már nem a felvétel)
+        if (r.type === 'media-source' && r.kind === 'video' && capFps == null && !delay.sec && !host.paused && r.framesPerSecond != null) capFps = Math.round(r.framesPerSecond);
         if (r.type !== 'outbound-rtp' || r.kind !== 'video') return;
         const p = prev.get(id);
         let mbps = 0;
-        if (p) mbps = ((r.bytesSent - p.bytes) * 8) / ((r.timestamp - p.ts) * 1000);
-        prev.set(id, { bytes: r.bytesSent, ts: r.timestamp });
+        let encMs = 0;
+        if (p) {
+          mbps = ((r.bytesSent - p.bytes) * 8) / ((r.timestamp - p.ts) * 1000);
+          const df = r.framesEncoded - p.frames;
+          if (df > 0) encMs = ((r.totalEncodeTime - p.encTime) * 1000) / df;
+        }
+        prev.set(id, { bytes: r.bytesSent, ts: r.timestamp, frames: r.framesEncoded || 0, encTime: r.totalEncodeTime || 0 });
+        if (encMs > 1000 / host.fps) slowEnc = true;
         total += mbps;
         const limNames = { cpu: 'processzor', bandwidth: 'sávszélesség', other: 'egyéb' };
         const lim = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? ` ⚠ limit: ${limNames[r.qualityLimitationReason] || r.qualityLimitationReason}` : '';
@@ -1149,9 +1185,12 @@ function startHostStats() {
         const codec = c ? c.mimeType.replace('video/', '') : '';
         const hw = r.powerEfficientEncoder === true ? 'HW' : r.powerEfficientEncoder === false ? 'SW' : '';
         const enc = [codec, hw].filter(Boolean).join(' ');
-        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps ${enc}${lim}`);
+        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps ${enc}${encMs ? ` ${encMs.toFixed(1)} ms/kép` : ''}${lim}`);
       });
     }
+    lines[0] += ` · felvétel: ${capFps == null ? '?' : capFps} fps (kért: ${host.fps})`;
+    if (capFps != null && capFps < host.fps * 0.75) lines.splice(1, 0, host.camOpts ? '⚠ Az OBS kevesebb képkockát ad: nézd meg az OBS-ben az FPS beállítást' : '⚠ A felvétel lassú (ha mozog a kép): korlátozd a játék FPS-ét, vagy válaszd az OBS virtuális kamerát képforrásnak');
+    if (slowEnc) lines.push('⚠ A kódolás lassú: kisebb felbontás vagy kevesebb közvetlen néző segít');
     if (relayed) lines.push(`Továbbadással kapja: ${relayed} néző`);
     if (host.viewers.size) lines.push(`Össz. feltöltés (fő kép): ${total.toFixed(1)} Mbps`);
     el.textContent = lines.join('\n');
@@ -1191,8 +1230,11 @@ $('#liveBitrate').addEventListener('change', (e) => {
 $('#liveFps').addEventListener('change', async (e) => {
   host.fps = +e.target.value;
   const t = host.rawVideo;
-  if (t) await t.applyConstraints({ frameRate: { ideal: host.fps, max: host.fps } }).catch(() => {});
   if (host.videoOpts) host.videoOpts.frameRate = { ideal: host.fps, max: host.fps };
+  if (host.camOpts) host.camOpts.frameRate = { ideal: host.fps };
+  // a felbontást is újra megadjuk, különben az applyConstraints elfelejtené
+  const { deviceId, cursor, ...size } = host.camOpts || host.videoOpts || {};
+  if (t) await t.applyConstraints(size).catch(() => {});
   forScreenCalls((pc) => applySenderParams(pc));
   toast(`FPS: ${host.fps}`);
 });
@@ -3116,6 +3158,38 @@ $('#monitorBtn').addEventListener('click', () => {
 
 // ---------- FORRÁSVÁLTÁS ÉS VÁGÁS (streamer) ----------
 function onRawEnded() { stopHost(); }
+
+// ---------- OBS VIRTUÁLIS KAMERA ----------
+// Az OBS közvetlenül a játékból veszi a képet, így a böngésző (terhelt gépen lassú) képernyőfelvétele kimarad.
+async function findObsCam() {
+  const list = await navigator.mediaDevices.enumerateDevices();
+  return list.find((d) => d.kind === 'videoinput' && /obs/i.test(d.label)) || null;
+}
+async function openObsCam(video) {
+  let dev = await findObsCam();
+  if (!dev) {
+    // az eszköznevek csak kameraengedély után látszanak
+    const probe = await navigator.mediaDevices.getUserMedia({ video: true });
+    probe.getTracks().forEach((t) => t.stop());
+    dev = await findObsCam();
+  }
+  if (!dev) throw new Error('no-obs');
+  const ideal = (c) => ({ ideal: c.ideal });
+  const opts = { deviceId: { exact: dev.deviceId }, width: ideal(video.width), height: ideal(video.height), frameRate: { ideal: host.fps } };
+  return { stream: await navigator.mediaDevices.getUserMedia({ video: opts }), opts };
+}
+function obsError(e) {
+  if (e.name === 'NotAllowedError') return 'Az OBS kamerához engedélyezd a kamerát a böngészőben.';
+  if (e.name === 'NotReadableError') return 'Az OBS kamera nem indult el: az OBS-ben nyomd meg a „Virtuális kamera indítása” gombot.';
+  return 'Nem találom az OBS virtuális kamerát: indítsd el az OBS-ben, és próbáld újra (ha úgy sem megy, töltsd újra az oldalt).';
+}
+function stopSoundShare() {
+  if (host.soundShare) { host.soundShare.getTracks().forEach((t) => t.stop()); host.soundShare = null; }
+}
+$('#videoSource').value = localStorage.getItem('hl-vsrc') === 'obs' ? 'obs' : 'screen';
+function updateObsTip() { $('#obsTip').classList.toggle('hidden', $('#videoSource').value !== 'obs'); }
+$('#videoSource').addEventListener('change', (e) => { localStorage.setItem('hl-vsrc', e.target.value); updateObsTip(); });
+updateObsTip();
 // a nézők felé menő sávok frissítése (forrásváltás, vágás, késleltetés után)
 function swapAll() {
   for (const v of host.viewers.values()) {
@@ -3151,6 +3225,7 @@ async function switchSource() {
     });
   } catch { toast('Forrásváltás megszakítva.'); return; }
   const oldRaw = host.rawVideo;
+  host.camOpts = null; // innentől képernyőfelvétel
   host.rawVideo = d.getVideoTracks()[0];
   host.rawVideo.contentHint = host.hint;
   host.rawVideo.addEventListener('ended', onRawEnded);
@@ -3158,6 +3233,7 @@ async function switchSource() {
     // rendszerhang: az új forrás hangja megy tovább (erősítőn át)
     stopMonitor();
     stopOutGain();
+    stopSoundShare();
     const audio = withOutGain(d.getAudioTracks());
     host.stream = new MediaStream([host.rawVideo, ...audio]);
     setOutVol(outVol.level);

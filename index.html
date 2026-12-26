@@ -45,6 +45,13 @@
           </div>
           <div id="presetTip" class="presetTip hidden"></div>
         </div>
+        <label>Kép forrása
+          <select id="videoSource">
+            <option value="screen" selected>Képernyő / ablak megosztása (egyszerű)</option>
+            <option value="obs">OBS virtuális kamera (simább, ha a játék mellett laggol a kép)</option>
+          </select>
+          <small id="obsTip" class="desc hidden">1. Az OBS-ben adj hozzá egy <b>Játékfelvétel</b> (Game Capture) forrást. 2. A Beállítások → Videó résznél állítsd be a felbontást és a 60 FPS-t. 3. Nyomd meg a <b>Virtuális kamera indítása</b> gombot, és csak utána indítsd itt a streamet. A virtuális kamera nem visz hangot: a <b>Hang</b> résznél válaszd a „Csak egy program hangja” lehetőséget. Ha rendszerhangot választasz, a böngésző megosztási ablakot is feldob: ott pipáld be a hangot, a kép az OBS-ből jön.</small>
+        </label>
         <div class="grid">
           <label>Felbontás
             <select id="resolution">
@@ -313,8 +320,10 @@
         <dd>Ezzel tömöríti a böngésző a videót. A <b>H.264</b> a videókártyán fut, így nem eszi a processzort, és nem esik le az FPS játék közben. Az <b>AV1</b> ugyanakkora bitrátán szebb, de csak újabb kártyák kódolják. A VP8/VP9 főleg processzorral megy, játék mellett kevés FPS-t ad.</dd>
         <dt>Hang</dt>
         <dd><b>🎮 Csak egy program hangja:</b> csak a kiválasztott program (pl. a játék) hangja megy át, a hangcsevegő és a többi nem. Ehhez a <i>BroLiveAudio.exe</i> segédprogramnak futnia kell. <b>Rendszerhang / böngészőlap hangja:</b> <i>Teljes képernyő</i> megosztásnál minden hang, <i>Lap</i> megosztásnál csak a lap hangja. <b>Hangeszköz:</b> egy felvevő eszköz, pl. VB-Cable.</dd>
+        <dt>Laggol a saját képed is?</dt>
+        <dd>Akkor nem a net a hibás, hanem a képernyőfelvétel. Nézd meg a statisztikában a <b>felvétel … fps</b> értéket játék közben: ha jóval a kért alatt van, korlátozd a játék FPS-ét, vagy a <b>Kép forrása</b> legyen <b>OBS virtuális kamera</b>. Álló képnél az alacsony érték normális.</dd>
         <dt>Statisztika stream közben</dt>
-        <dd>Bal felül minden nézőnél látszik a felbontás, az FPS, a Mbps és a codec. <b>HW</b> = videókártya kódol (jó), <b>SW</b> = processzor. Ha <b>⚠ limit: processzor</b> látszik, válts H.264-re vagy vedd le a felbontást. Ha <b>⚠ limit: sávszélesség</b>, vegyél le a bitrátából.</dd>
+        <dd>A <b>felvétel</b> a ténylegesen felvett FPS, a <b>ms/kép</b> pedig egy képkocka kódolási ideje. Bal felül minden nézőnél látszik a felbontás, az FPS, a Mbps és a codec. <b>HW</b> = videókártya kódol (jó), <b>SW</b> = processzor. Ha <b>⚠ limit: processzor</b> látszik, válts H.264-re vagy vedd le a felbontást. Ha <b>⚠ limit: sávszélesség</b>, vegyél le a bitrátából.</dd>
       </dl>
     </details>
 
