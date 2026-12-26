@@ -44,6 +44,10 @@ Twitch-szerű képernyő-stream a haveroknak, böngészőből, felbontás-limit 
 - Chat parancsok: /dobás, /érme, /választ (a streamer gépe sorsol)
 - Automatikus minőség: a bitráta a nézők csomagvesztése alapján csökken és nő vissza
 - Belehallgatás: a streamer hallja, mi megy ki a nézőknek
+- Telefon távirányítónak (QR kóddal): chat, nézők, szünet, klip, kamera
+- Kamera helye, mérete, formája állítható; késleltetésnél a kamera is késik
+- Minőség nézőnként: ki-ki kérhet kisebb bitrátát
+- Saját előnézet kikapcsolása (kisebb terhelés)
 - Képforrás: képernyő / ablak, vagy OBS virtuális kamera (simább, ha a böngésző felvétele laggol)
 - Statisztikában a valódi felvételi FPS és a kódolási idő
 - Gyors forrásváltás és képvágás stream közben

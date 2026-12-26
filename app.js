@@ -8,6 +8,7 @@ const params = new URLSearchParams(location.search);
 
 const BITRATES = [4, 8, 15, 25, 40, 80];
 const FPS_LIST = [30, 60, 120, 144];
+const WANTS = [25, 15, 8, 4, 2]; // ennyire korlátozhatja magát egy néző (Mbps)
 
 // ---------- közös segédek ----------
 function show(id) {
@@ -33,6 +34,7 @@ function cleanName(n, fallback) {
 }
 // chat sor: időbélyeg, a streamer más színnel, @név kiemelés, kattintható linkek
 function addChat(name, text, o = {}) {
+  if (host.stream) phoneLine(name, text, o);
   const box = $('#chat');
   const div = document.createElement('div');
   const time = document.createElement('span');
@@ -509,6 +511,7 @@ const HOST_SCREEN = 'host-screen';
 const HOST_CAM = 'host-cam';
 const RELAY_MAX = 3; // egy továbbadó néző ennyi másik nézőt szolgál ki
 const CAM_BITRATE = 1.5;
+const CAM_DELAY_MBPS = 2; // ilyen minőségben vár a pufferben a késleltetett kamera
 const CO_BITRATE = 8;
 // a PeerJS beépített (ingyenes) STUN/TURN szerverei
 const DEFAULT_ICE = [
@@ -520,6 +523,9 @@ const host = {
   peer: null,
   stream: null,
   cam: null,
+  camOut: null, // ami a nézőknek megy (késleltetésnél nem maga a kamera)
+  camSrc: null, // 'pc' | 'phone'
+  capFps: null, // a ténylegesen felvett fps
   code: null,
   name: '',
   title: '',
@@ -556,6 +562,18 @@ function peerConfig(extraTurn) {
   return { iceServers: ice, sdpSemantics: 'unified-plan' };
 }
 
+// a néző kérhet kisebb minőséget, de a streamer beállításánál többet nem kaphat
+function rateFor(v) { return v && v.want ? Math.min(v.want, host.bitrate) : host.bitrate; }
+function applyWant(v) {
+  const id = v.conn.peer;
+  if (v.source === 'host') {
+    const c = v.calls.get(HOST_SCREEN);
+    if (c) applySenderParams(c.peerConnection, { bitrate: rateFor(v) });
+  } else if (v.source && host.viewers.has(v.source)) {
+    const r = host.viewers.get(v.source);
+    if (r.conn.open) r.conn.send({ type: 'relay-rate', peer: id, mbps: rateFor(v) });
+  }
+}
 function applySenderParams(pc, o = {}) {
   if (!pc) return;
   const bitrate = o.bitrate != null ? o.bitrate : host.bitrate;
@@ -672,7 +690,7 @@ function roomInfo() {
 }
 function hostFeedList() {
   const list = [{ id: HOST_SCREEN, owner: host.peer ? host.peer.id : '', name: host.name, kind: 'screen' }];
-  if (host.cam) list.push({ id: HOST_CAM, owner: host.peer ? host.peer.id : '', name: host.name, kind: 'cam' });
+  if (host.camOut) list.push({ id: HOST_CAM, owner: host.peer ? host.peer.id : '', name: host.name, kind: 'cam' });
   for (const [id, v] of host.viewers) if (v.co) list.push({ id: id + '-screen', owner: id, name: v.name, kind: 'screen' });
   return list;
 }
@@ -927,6 +945,7 @@ function hostOnConnect(conn) {
     paused: host.paused,
     slow: host.slow,
     delay: delay.sec,
+    camLook,
   });
   host.sum.names.add(name);
   host.sum.peak = Math.max(host.sum.peak, host.viewers.size);
@@ -937,7 +956,7 @@ function hostOnConnect(conn) {
   syncViewers();
   // képek: fő kép (közvetlenül vagy továbbadóval), kamera, társ-streamek
   assignScreen(conn.peer);
-  if (host.cam) callFeed(conn.peer, HOST_CAM, host.cam, CAM_BITRATE);
+  if (host.camOut) callFeed(conn.peer, HOST_CAM, host.camOut, CAM_BITRATE);
   for (const [id, o] of host.viewers) if (o.co && id !== conn.peer && o.conn.open) o.conn.send({ type: 'co-call', peers: [conn.peer] });
 }
 
@@ -953,10 +972,10 @@ function callFeed(peerId, feedId, stream, bitrate) {
   });
   if (!call) return;
   v.calls.set(feedId, call);
-  const opts = kind === 'cam' ? { bitrate, fps: 30, hint: 'motion' } : {};
+  const opts = () => (kind === 'cam' ? { bitrate, fps: 30, hint: 'motion' } : { bitrate: rateFor(v) });
   // mindig a megfelelő sávok mennek ki (szünet / késleltetés), még a kapcsolat felépülése előtt
   if (kind !== 'cam' || host.paused) swapOutgoing(call.peerConnection, kind);
-  watchPc(call, (pc) => { applySenderParams(pc, opts); if (host.paused) swapOutgoing(pc, kind); }, () => {
+  watchPc(call, (pc) => { applySenderParams(pc, opts()); if (host.paused) swapOutgoing(pc, kind); }, () => {
     if (kind !== 'screen') return;
     addChat(null, `${v.name}: a P2P kapcsolat nem jött létre (NAT/tűzfal).`);
     if (v.conn.open) v.conn.send({ type: 'sys', text: 'A közvetlen kapcsolat nem jött létre (NAT/tűzfal). Kérd meg a streamert, hogy adjon meg TURN szervert a haladó beállításokban.' });
@@ -977,14 +996,14 @@ function assignScreen(peerId) {
     const [rid, r] = relay;
     v.source = rid;
     r.children.add(peerId);
-    r.conn.send({ type: 'relay-to', peer: peerId });
+    r.conn.send({ type: 'relay-to', peer: peerId, mbps: rateFor(v) });
     addChat(null, `${v.name} a képet ${r.name} gépéről kapja (továbbadás).`);
   } else {
     if (host.maxDirect > 0 && direct >= host.maxDirect) {
       addChat(null, `Nincs szabad továbbadó, ${v.name} tőled kapja a képet.`);
     }
     v.source = 'host';
-    callFeed(peerId, HOST_SCREEN, host.stream, host.bitrate);
+    callFeed(peerId, HOST_SCREEN, host.stream, rateFor(v));
   }
   syncViewers();
 }
@@ -1027,6 +1046,12 @@ function hostOnData(peerId, msg) {
       v.qShown = Date.now();
       renderViewers(memberList(), true);
     }
+  } else if (msg.type === 'want') {
+    const w = WANTS.includes(+msg.mbps) ? +msg.mbps : 0;
+    if (w === (v.want || 0)) return;
+    v.want = w;
+    applyWant(v);
+    addChat(null, w ? `🎚 ${v.name} legfeljebb ${w} Mbps-ot kért.` : `🎚 ${v.name} újra a legjobb minőséget kéri.`);
   } else if (msg.type === 'got-screen') {
     v.gotScreen = true;
   } else if (msg.type === 'co-start') {
@@ -1126,7 +1151,8 @@ function stopHost() {
   host.stream = null;
   stopSoundShare();
   dropPhone();
-  if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
+  dropCam();
+  phone.lines = [];
   stopAppAudio();
   clearAllMedia();
   stopLiveTimer();
@@ -1182,16 +1208,19 @@ function startHostStats() {
         if (encMs > 1000 / host.fps) slowEnc = true;
         total += mbps;
         const limNames = { cpu: 'processzor', bandwidth: 'sávszélesség', other: 'egyéb' };
-        const lim = r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? ` ⚠ limit: ${limNames[r.qualityLimitationReason] || r.qualityLimitationReason}` : '';
+        // a böngésző akkor is sávszélességet ír, ha valójában a beállított bitráta a plafon
+        const capped = r.qualityLimitationReason === 'bandwidth' && mbps > rateFor(v) * 0.85;
+        const lim = capped ? ' · eléri a beállított bitrátát' : r.qualityLimitationReason && r.qualityLimitationReason !== 'none' ? ` ⚠ limit: ${limNames[r.qualityLimitationReason] || r.qualityLimitationReason}` : '';
         const c = r.codecId && stats.get(r.codecId);
         const codec = c ? c.mimeType.replace('video/', '') : '';
         const hw = r.powerEfficientEncoder === true ? 'HW' : r.powerEfficientEncoder === false ? 'SW' : '';
         const enc = [codec, hw].filter(Boolean).join(' ');
-        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps ${enc}${encMs ? ` ${encMs.toFixed(1)} ms/kép` : ''}${lim}`);
+        lines.push(`${v.name}: ${r.frameWidth || '?'}×${r.frameHeight || '?'} ${Math.round(r.framesPerSecond || 0)}fps ${mbps.toFixed(1)} Mbps${v.want ? ` (max. ${rateFor(v)} Mbps-ot kért)` : ''} ${enc}${encMs ? ` ${encMs.toFixed(1)} ms/kép` : ''}${lim}`);
       });
     }
     lines[0] += ` · felvétel: ${capFps == null ? '?' : capFps} fps (kért: ${host.fps})`;
     if (capFps != null && capFps < host.fps * 0.75) lines.splice(1, 0, host.camOpts ? '⚠ Az OBS kevesebb képkockát ad: nézd meg az OBS-ben az FPS beállítást' : '⚠ A felvétel lassú (ha mozog a kép): korlátozd a játék FPS-ét, vagy válaszd az OBS virtuális kamerát képforrásnak');
+    host.capFps = capFps;
     if (slowEnc) lines.push('⚠ A kódolás lassú: kisebb felbontás vagy kevesebb közvetlen néző segít');
     if (relayed) lines.push(`Továbbadással kapja: ${relayed} néző`);
     if (host.viewers.size) lines.push(`Össz. feltöltés (fő kép): ${total.toFixed(1)} Mbps`);
@@ -1215,13 +1244,14 @@ $('#roomCode').addEventListener('click', () => $('#copyCodeBtn').click());
 function forScreenCalls(fn) {
   for (const v of host.viewers.values()) {
     const c = v.calls.get(HOST_SCREEN);
-    if (c && c.peerConnection) fn(c.peerConnection);
+    if (c && c.peerConnection) fn(c.peerConnection, v);
   }
 }
 function setHostBitrate(b) {
   host.bitrate = b;
   $('#liveBitrate').value = b;
-  forScreenCalls((pc) => applySenderParams(pc));
+  for (const v of host.viewers.values()) if (v.source && v.source !== 'host') applyWant(v);
+  forScreenCalls((pc, v) => applySenderParams(pc, { bitrate: rateFor(v) }));
 }
 $('#liveBitrate').addEventListener('change', (e) => {
   setHostBitrate(+e.target.value);
@@ -1237,7 +1267,7 @@ $('#liveFps').addEventListener('change', async (e) => {
   // a felbontást is újra megadjuk, különben az applyConstraints elfelejtené
   const { deviceId, cursor, ...size } = host.camOpts || host.videoOpts || {};
   if (t) await t.applyConstraints(size).catch(() => {});
-  forScreenCalls((pc) => applySenderParams(pc));
+  forScreenCalls((pc, v) => applySenderParams(pc, { bitrate: rateFor(v) }));
   toast(`FPS: ${host.fps}`);
 });
 
@@ -1362,7 +1392,7 @@ function swapOutgoing(pc, kind) {
     if (!k || t.stopped) continue;
     let track = null;
     if (kind === 'cam') {
-      track = host.paused ? null : (host.cam && host.cam.getTracks().find((x) => x.kind === k)) || null;
+      track = host.paused ? null : (host.camOut && host.camOut.getTracks().find((x) => x.kind === k)) || null;
     } else if (k === 'video') {
       track = host.paused && host.pause ? host.pause.track : outVideo();
     } else {
@@ -1394,26 +1424,52 @@ function setPaused(on) {
 $('#pauseBtn').addEventListener('click', () => setPaused(!host.paused));
 
 // a kamera képe a gép webkamerájából vagy egy telefonról jön; a nézők felé mindkettő ugyanúgy megy
-function dropCam() {
-  if (!host.cam) return;
-  host.cam.getTracks().forEach((t) => t.stop());
-  host.cam = null;
+function closeCamCalls() {
   for (const v of host.viewers.values()) {
     const c = v.calls.get(HOST_CAM);
     if (c) { try { c.close(); } catch {} v.calls.delete(HOST_CAM); }
   }
-  removeFeedMedia(HOST_CAM);
-  broadcastFeeds();
-  $('#camBtn').textContent = '📷 Kamera';
 }
-function setCam(stream) {
-  dropCam();
+// a nézőknek kimenő kamera (host.camOut): élőben maga a kamera, késleltetésnél a késleltetett sáv.
+// Amíg a késleltetett kép nincs kész, a nézők egyáltalán nem kapnak kamerát, így élőben semmi nem szivárog ki.
+let camPipe = null;
+function refreshCamOut() {
+  if (camPipe) { camPipe.stop(); camPipe = null; }
+  closeCamCalls();
+  host.camOut = null;
+  const send = (stream) => {
+    host.camOut = stream;
+    for (const id of host.viewers.keys()) callFeed(id, HOST_CAM, stream, CAM_BITRATE);
+    broadcastFeeds();
+  };
+  if (host.cam && !delay.sec) { send(host.cam); return; }
+  broadcastFeeds();
+  if (!host.cam) return;
+  const pipe = makeDelayPipe(host.cam.getVideoTracks()[0], delay.sec, () => {
+    if (camPipe === pipe) send(new MediaStream([pipe.track]));
+  }, { bitrate: CAM_DELAY_MBPS * 1e6, fps: 30, onFail: () => toast('A kamerát nem sikerült késleltetni, ezért a nézők nem látják.') });
+  camPipe = pipe;
+  addChat(null, `📷 A kamera is ${fmtDelay(delay.sec)} késéssel jelenik meg a nézőknél.`);
+}
+function dropCam() {
+  if (!host.cam) return;
+  host.cam.getTracks().forEach((t) => t.stop());
+  host.cam = null;
+  host.camSrc = null;
+  refreshCamOut();
+  removeFeedMedia(HOST_CAM);
+  $('#camBtn').textContent = '📷 Kamera';
+  $('#camLookBtn').classList.add('hidden');
+}
+function setCam(stream, src) {
+  if (host.cam) { host.cam.getTracks().forEach((t) => t.stop()); host.cam = null; }
   host.cam = stream;
+  host.camSrc = src;
   stream.getVideoTracks()[0].contentHint = 'motion';
   setFeedStream({ id: HOST_CAM, kind: 'cam', name: host.name, local: true }, stream);
-  for (const id of host.viewers.keys()) callFeed(id, HOST_CAM, stream, CAM_BITRATE);
-  broadcastFeeds();
+  refreshCamOut();
   $('#camBtn').textContent = '📷 Kamera ki';
+  $('#camLookBtn').classList.remove('hidden');
 }
 async function startWebcam() {
   let s;
@@ -1424,15 +1480,17 @@ async function startWebcam() {
     });
   } catch (e) {
     toast('A kamerát nem sikerült elindítani: ' + e.name);
+    addChat(null, '📷 A webkamera nem indult el: ' + e.name);
     return;
   }
   if (!host.stream) { s.getTracks().forEach((t) => t.stop()); return; }
-  dropPhone('off');
-  setCam(s);
+  phoneCamOff();
+  setCam(s, 'pc');
 }
+function camOff() { phoneCamOff(); dropCam(); }
 function toggleCam() {
   if (!host.stream) return;
-  if (host.cam) { dropPhone('off'); dropCam(); return; }
+  if (host.cam) { camOff(); return; }
   openModal((b) => {
     b.append(el('h3', '📷 Melyik kamera?'));
     const row = el('div', null, 'camPick');
@@ -1446,8 +1504,147 @@ function toggleCam() {
   });
 }
 
+// --- a kamera ablak helye, mérete, formája: a streamer állítja, a nézőknél is ugyanott van ---
+// x, y: 0–1 a kép szabad területén belül (0,1 = bal alsó sarok); size: a kép szélességének aránya
+const CAM_LOOK = { x: 0, y: 1, size: 0.22, shape: 'rect' };
+function cleanLook(o) {
+  const num = (v, lo, hi, d) => (Number.isFinite(+v) ? Math.min(hi, Math.max(lo, +v)) : d);
+  o = o || {};
+  return { x: num(o.x, 0, 1, 0), y: num(o.y, 0, 1, 1), size: num(o.size, 0.08, 0.5, 0.22), shape: o.shape === 'round' ? 'round' : 'rect' };
+}
+let camLook = { ...CAM_LOOK };
+try { camLook = cleanLook({ ...CAM_LOOK, ...JSON.parse(localStorage.getItem('hl-camlook') || '{}') }); } catch {}
+// a tényleges kép helye a fekete sávok nélkül
+function pictureRect() {
+  const w = $('.videoWrap');
+  const W = w.clientWidth;
+  const H = w.clientHeight;
+  const v = layout === 'single' ? mainVideo() : null;
+  if (!v || !v.videoWidth || !W || !H) return { x: 0, y: 0, w: W, h: H };
+  const k = Math.min(W / v.videoWidth, H / v.videoHeight);
+  const pw = v.videoWidth * k;
+  const ph = v.videoHeight * k;
+  return { x: (W - pw) / 2, y: (H - ph) / 2, w: pw, h: ph };
+}
+const PIP_PAD = 8;
+function pipFree() {
+  const r = pictureRect();
+  const pip = $('#camPip');
+  const portrait = pip.videoHeight > pip.videoWidth;
+  let w = r.w * camLook.size * (camLook.shape === 'round' ? 0.6 : portrait ? 0.55 : 1);
+  let h = camLook.shape === 'round' ? w : portrait ? (w * 16) / 9 : (w * 9) / 16;
+  const fit = Math.min(1, (r.h - 2 * PIP_PAD) / h, (r.w - 2 * PIP_PAD) / w);
+  w *= fit;
+  h *= fit;
+  return { r, w, h, fx: Math.max(0, r.w - w - 2 * PIP_PAD), fy: Math.max(0, r.h - h - 2 * PIP_PAD) };
+}
+function layoutPip() {
+  const pip = $('#camPip');
+  if (pip.classList.contains('hidden')) return;
+  const f = pipFree();
+  if (!(f.w > 0)) return;
+  pip.style.width = f.w + 'px';
+  pip.style.height = f.h + 'px';
+  pip.style.left = f.r.x + PIP_PAD + f.fx * camLook.x + 'px';
+  pip.style.top = f.r.y + PIP_PAD + f.fy * camLook.y + 'px';
+  pip.classList.toggle('round', camLook.shape === 'round');
+}
+new ResizeObserver(layoutPip).observe($('.videoWrap'));
+$('#camPip').addEventListener('resize', layoutPip);
+function setCamLook(o, share) {
+  camLook = cleanLook({ ...camLook, ...o });
+  layoutPip();
+  if (share && host.stream) {
+    localStorage.setItem('hl-camlook', JSON.stringify(camLook));
+    broadcast({ type: 'camlook', look: camLook });
+  }
+}
+function openCamLook() {
+  openModal((b) => {
+    b.append(el('h3', '📐 Kamera helye és mérete'), el('p', 'A nézőknél is ugyanide kerül. A saját előnézeteden egérrel is odébb húzhatod.', 'hint'));
+    const pos = el('div', null, 'camPick four');
+    for (const [t, x, y] of [['↖ Bal felső', 0, 0], ['↗ Jobb felső', 1, 0], ['↙ Bal alsó', 0, 1], ['↘ Jobb alsó', 1, 1]]) {
+      const k = el('button', t);
+      k.type = 'button';
+      k.addEventListener('click', () => setCamLook({ x, y }, true));
+      pos.append(k);
+    }
+    const lab = el('label', 'Méret');
+    const r = document.createElement('input');
+    r.type = 'range';
+    r.min = 8;
+    r.max = 50;
+    r.value = Math.round(camLook.size * 100);
+    r.addEventListener('input', () => setCamLook({ size: r.value / 100 }, true));
+    lab.append(r);
+    const sh = el('div', null, 'camPick');
+    for (const [t, shape] of [['▭ Szögletes', 'rect'], ['◯ Kerek', 'round']]) {
+      const k = el('button', t);
+      k.type = 'button';
+      k.addEventListener('click', () => setCamLook({ shape }, true));
+      sh.append(k);
+    }
+    b.append(pos, lab, sh);
+  }, 'see');
+}
+$('#camLookBtn').addEventListener('click', openCamLook);
+{
+  const pip = $('#camPip');
+  let drag = null;
+  pip.addEventListener('pointerdown', (e) => {
+    if (!host.stream) return;
+    e.preventDefault();
+    const b = pip.getBoundingClientRect();
+    drag = { dx: e.clientX - b.left, dy: e.clientY - b.top };
+    pip.setPointerCapture(e.pointerId);
+  });
+  pip.addEventListener('pointermove', (e) => {
+    if (!drag) return;
+    const f = pipFree();
+    const w = $('.videoWrap').getBoundingClientRect();
+    setCamLook({
+      x: f.fx ? (e.clientX - drag.dx - w.left - f.r.x - PIP_PAD) / f.fx : 0,
+      y: f.fy ? (e.clientY - drag.dy - w.top - f.r.y - PIP_PAD) / f.fy : 0,
+    });
+  });
+  const end = () => { if (drag) { drag = null; setCamLook({}, true); } };
+  pip.addEventListener('pointerup', end);
+  pip.addEventListener('pointercancel', end);
+}
+
+// --- saját előnézet ki/be: kikapcsolva a gép nem rajzolja ki a streamet, a nézők ugyanúgy látják ---
+const preview = { on: localStorage.getItem('hl-preview') !== '0' };
+function applyPreview() {
+  const m = media.get(HOST_SCREEN);
+  const off = !!host.stream && !preview.on;
+  if (m && m.local) {
+    const want = off ? null : m.stream;
+    if (m.video.srcObject !== want) { m.video.srcObject = want; if (want) m.video.play().catch(() => {}); }
+    m.wrap.classList.toggle('noPreview', off);
+  }
+  $('#previewBtn').textContent = preview.on ? '🖥 Előnézet ki' : '🖥 Előnézet be';
+  $('#previewBtn').classList.toggle('on', !preview.on);
+}
+$('#previewBtn').addEventListener('click', () => {
+  preview.on = !preview.on;
+  localStorage.setItem('hl-preview', preview.on ? '1' : '0');
+  applyPreview();
+  toast(preview.on ? 'Az előnézet újra látszik.' : 'Az előnézet kikapcsolva – a nézők továbbra is látják a streamet.');
+});
+// képernyőképhez, chatbe küldéshez kikapcsolt előnézetnél is kell egy képkocka
+async function shotVideo() {
+  const m = media.get(selectedFeed);
+  if (!m || !m.local || preview.on) return mainVideo();
+  const v = document.createElement('video');
+  v.muted = true;
+  v.srcObject = host.stream;
+  await v.play().catch(() => {});
+  setTimeout(() => { v.srcObject = null; }, 3000);
+  return v;
+}
+
 // --- telefon mint kamera: a telefon a QR kóddal megnyit egy lapot, és közvetlenül a streamer gépének küldi a képét ---
-const phone = { conn: null, call: null };
+const phone = { conn: null, call: null, lines: [], last: '' };
 function randomKey() {
   return [...crypto.getRandomValues(new Uint8Array(16))].map((x) => x.toString(16).padStart(2, '0')).join('');
 }
@@ -1479,7 +1676,7 @@ function loadQr() {
 }
 function openPhoneCam() {
   openModal((b) => {
-    b.append(el('h3', '📱 Telefon kamerája'), el('p', 'Olvasd be a telefonod kamerájával, majd a megnyíló lapon nyomd meg a „Kamera indítása” gombot. A kép kis ablakban jelenik meg a streamen.'));
+    b.append(el('h3', '📱 Telefon: kamera és távirányító'), el('p', 'Olvasd be a telefonod kamerájával. A megnyíló lapon látod a chatet és a nézőket, és vezérelheted a streamet. A „Kamera indítása” gombbal a telefon képe is bekerül a streambe.'));
     const qr = el('div', 'QR kód készül…', 'camQr');
     b.append(qr);
     const url = phoneUrl();
@@ -1499,10 +1696,21 @@ function openPhoneCam() {
     cp.type = re.type = 'button';
     re.title = 'A régi link többé nem működik';
     cp.addEventListener('click', () => copyText(url, 'Link kimásolva – csak a saját telefonodra küldd!'));
-    re.addEventListener('click', () => { phoneKey(true); openPhoneCam(); });
+    re.addEventListener('click', () => { phoneKey(true); dropPhone('key'); openPhoneCam(); });
     row.append(cp, re);
-    b.append(row, el('p', 'Ez a link csak neked szól: aki megnyitja, kamerát tud küldeni a streamedbe. Legközelebb is ugyanez a link működik.', 'hint'));
+    b.append(row, el('p', 'Ez a link csak neked szól: aki megnyitja, irányíthatja a streamedet, írhat a nevedben, és kamerát küldhet bele. Legközelebb is ugyanez a link működik.', 'hint'));
   });
+}
+function phoneSend(msg) {
+  if (phone.conn && phone.conn.open) phone.conn.send(msg);
+}
+// a telefon kamerája leáll, de a távirányító kapcsolat megmarad
+function phoneCamOff() {
+  const { call } = phone;
+  phone.call = null;
+  if (!call) return;
+  phoneSend({ type: 'cam-stop' });
+  try { call.close(); } catch {}
 }
 function dropPhone(reason) {
   const { conn, call } = phone;
@@ -1512,6 +1720,7 @@ function dropPhone(reason) {
     setTimeout(() => { try { conn.close(); } catch {} }, 300);
   }
   if (call) { try { call.close(); } catch {} }
+  if (host.camSrc === 'phone') dropCam();
 }
 function onPhoneConnect(conn, key) {
   if (!host.stream || key !== phoneKey()) {
@@ -1519,22 +1728,69 @@ function onPhoneConnect(conn, key) {
     setTimeout(() => conn.close(), 500);
     return;
   }
-  dropPhone('other');
+  // ugyanaz a telefon újracsatlakozott, vagy egy másik veszi át
+  dropPhone(phone.conn && phone.conn.peer !== conn.peer ? 'other' : null);
   phone.conn = conn;
-  conn.on('close', () => { if (phone.conn === conn) { dropPhone(); dropCam(); addChat(null, '📱 A telefon kamerája lekapcsolódott.'); } });
-  conn.send({ type: 'cam-ok' });
+  phone.last = '';
+  conn.on('data', (msg) => { if (phone.conn === conn) onPhoneData(msg); });
+  conn.on('close', () => { if (phone.conn === conn) { dropPhone(); addChat(null, '📱 A telefon lekapcsolódott.'); } });
+  conn.send({ type: 'cam-ok', lines: phone.lines });
+  phonePush();
+  if (!$('#modal').classList.contains('hidden') && document.querySelector('#modalBody .camQr')) closeModal();
+  addChat(null, '📱 A telefon csatlakozott.');
 }
 function onPhoneCall(call) {
   if (!phone.conn || phone.conn.peer !== call.peer) { call.close(); return; }
+  const old = phone.call;
   phone.call = call;
+  if (old) { try { old.close(); } catch {} }
   call.answer();
   call.on('stream', (s) => {
     if (phone.call !== call || host.cam === s || !s.getVideoTracks().length) return;
-    setCam(s);
-    if (!$('#modal').classList.contains('hidden') && document.querySelector('#modalBody .camQr')) closeModal();
-    addChat(null, '📱 A telefon kamerája csatlakozott.');
+    setCam(s, 'phone');
+    addChat(null, '📱 A telefon kamerája bekapcsolt.');
   });
 }
+function onPhoneData(msg) {
+  if (!msg || !host.stream) return;
+  if (msg.type === 'cam-off') {
+    const { call } = phone;
+    phone.call = null;
+    if (call) { try { call.close(); } catch {} }
+    if (host.camSrc === 'phone') dropCam();
+  } else if (msg.type === 'say') {
+    const text = String(msg.text || '').trim().slice(0, 300);
+    if (text) hostSay(text);
+  } else if (msg.type === 'cmd') {
+    if (msg.c === 'pause') setPaused(!!msg.on);
+    else if (msg.c === 'clip') saveClip();
+    else if (msg.c === 'cam-off') camOff();
+    else if (msg.c === 'webcam' && !host.cam) startWebcam();
+  }
+  phonePush();
+}
+// állapot a telefonnak: csak akkor megy, ha változott
+function phonePush() {
+  if (!phone.conn || !phone.conn.open || !host.stream) return;
+  const st = {
+    type: 'state', title: host.title || host.name + ' streamje', startedAt: host.startedAt, paused: host.paused, clip: clip.on,
+    cam: host.cam ? host.camSrc : null, delay: delay.sec, fps: host.capFps, want: host.fps, viewers: [...host.viewers.values()].map((v) => v.name),
+  };
+  const j = JSON.stringify(st);
+  if (j === phone.last) return;
+  phone.last = j;
+  phone.conn.send(st);
+}
+setInterval(phonePush, 1000);
+// minden chat sor a telefonra is megy (az utolsó 50-et csatlakozáskor megkapja)
+function phoneLine(name, text, o) {
+  if (name !== null && !o.host && isMuted(name)) return;
+  const line = { name, text: o.img ? '🖼 képet küldött' : String(text), host: !!o.host, mention: !!o.mention, t: Date.now() };
+  phone.lines.push(line);
+  if (phone.lines.length > 50) phone.lines.shift();
+  phoneSend({ type: 'line', line });
+}
+$('#phoneBtn').addEventListener('click', () => { if (host.stream) openPhoneCam(); });
 $('#camBtn').addEventListener('click', toggleCam);
 
 // --- felvétel a saját gépre ---
@@ -1886,6 +2142,7 @@ function setFeedStream(feed, stream, call) {
       if (zoomDragged) { zoomDragged = false; return; }
       if (layout === 'grid') { selectedFeed = feed.id; userPicked = true; layout = 'single'; renderLayout(); }
     });
+    video.addEventListener('resize', layoutPip);
     initZoom(video);
     const label = document.createElement('span');
     label.className = 'feedLabel';
@@ -1900,7 +2157,7 @@ function setFeedStream(feed, stream, call) {
   m.label.textContent = m.feed.name;
   if (m.stream !== stream) {
     m.stream = stream;
-    m.video.srcObject = stream;
+    if (feed.id === HOST_SCREEN && m.local) applyPreview(); else m.video.srcObject = stream;
   }
   // alapból a streamer fő képe látszik
   if (!selectedFeed || !media.has(selectedFeed) || (!userPicked && feed.id === HOST_SCREEN)) selectedFeed = feed.id;
@@ -2027,6 +2284,7 @@ function renderLayout() {
   }
   applyVolume();
   updateZoomBtn();
+  layoutPip();
 }
 
 function updatePip() {
@@ -2035,6 +2293,7 @@ function updatePip() {
   const btn = $('#camHideBtn');
   btn.classList.toggle('hidden', !cam || !!host.stream);
   btn.textContent = pipHidden ? '📷 Kamera mutatása' : '📷 Kamera elrejtése';
+  layoutPip();
 }
 $('#camHideBtn').addEventListener('click', () => { pipHidden = !pipHidden; updatePip(); });
 
@@ -2062,8 +2321,8 @@ function onIncomingCall(call) {
 }
 
 // --- képernyőkép ---
-function takeScreenshot() {
-  const v = mainVideo();
+async function takeScreenshot() {
+  const v = await shotVideo();
   if (!v || !v.videoWidth) { toast('Még nincs kép.'); return; }
   const c = document.createElement('canvas');
   c.width = v.videoWidth;
@@ -2096,7 +2355,8 @@ const viewer = {
   memberIds: new Set(),
   screenStream: null,
   gotScreenSent: false,
-  relayCalls: new Map(), // továbbadás: childPeerId -> call
+  relayCalls: new Map(),
+  relayRates: new Map(), // childPeerId -> Mbps, amennyit a továbbadott néző kért
   pendingRelay: new Set(),
   co: { stream: null, calls: new Map() },
   needPw: false,
@@ -2327,6 +2587,17 @@ function beginReconnect(text) {
   scheduleReconnect(1500);
 }
 
+// a néző saját minőség-korlátja (0 = a legjobb, amit a streamer ad)
+$('#wantSel').value = localStorage.getItem('hl-want') || '0';
+if (!$('#wantSel').value) $('#wantSel').value = '0';
+function sendWant() {
+  if (viewer.conn && viewer.conn.open) viewer.conn.send({ type: 'want', mbps: +$('#wantSel').value });
+}
+$('#wantSel').addEventListener('change', (e) => {
+  localStorage.setItem('hl-want', e.target.value);
+  sendWant();
+  toast(+e.target.value ? `Legfeljebb ${e.target.value} Mbps-ot kérsz (csak nálad változik).` : 'A legjobb minőséget kéred.');
+});
 function viewerOnData(msg) {
   if (!msg) return;
   switch (msg.type) {
@@ -2350,9 +2621,11 @@ function viewerOnData(msg) {
       $('#camPip').classList.toggle('pausedHide', !!msg.paused);
       setSlow(msg.slow || 0);
       viewer.delay = msg.delay || 0;
+      if (msg.camLook) setCamLook(msg.camLook);
       updateDelayInfo();
       afk.sent = false;
       afkCheck();
+      sendWant();
       setMembers(msg.members);
       setLiveTitle(msg.title);
       startLiveTimer(msg.startedAt);
@@ -2385,6 +2658,9 @@ function viewerOnData(msg) {
     case 'slow':
       setSlow(msg.sec);
       break;
+    case 'camlook':
+      setCamLook(msg.look);
+      break;
     case 'delay':
       viewer.delay = msg.sec || 0;
       updateDelayInfo();
@@ -2406,8 +2682,15 @@ function viewerOnData(msg) {
       if (msg.from !== (viewer.peer && viewer.peer.id) && !(msg.from !== 'host' && isMuted(msg.name))) showReaction(msg.e, msg.name);
       break;
     case 'relay-to':
+      viewer.relayRates.set(msg.peer, +msg.mbps || viewer.bitrate);
       relayTo(msg.peer);
       break;
+    case 'relay-rate': {
+      viewer.relayRates.set(msg.peer, +msg.mbps || viewer.bitrate);
+      const rc = viewer.relayCalls.get(msg.peer);
+      if (rc) applySenderParams(rc.peerConnection, { bitrate: relayRate(msg.peer), fps: 60, hint: 'motion' });
+      break;
+    }
     case 'co-call':
       coCall(msg.peers);
       break;
@@ -2481,6 +2764,7 @@ function onViewerGotScreen(stream) {
   else if (localStorage.getItem('hl-clip') === '1') startClip();
 }
 
+function relayRate(id) { return viewer.relayRates.get(id) || viewer.bitrate; }
 function relayTo(peerId) {
   if (!viewer.screenStream) { viewer.pendingRelay.add(peerId); return; }
   const old = viewer.relayCalls.get(peerId);
@@ -2491,7 +2775,7 @@ function relayTo(peerId) {
   });
   if (!call) return;
   viewer.relayCalls.set(peerId, call);
-  watchPc(call, (pc) => applySenderParams(pc, { bitrate: viewer.bitrate, fps: 60, hint: 'motion' }));
+  watchPc(call, (pc) => applySenderParams(pc, { bitrate: relayRate(peerId), fps: 60, hint: 'motion' }));
   call.on('close', () => { if (viewer.relayCalls.get(peerId) === call) viewer.relayCalls.delete(peerId); });
 }
 
@@ -2871,8 +3155,8 @@ const IMG_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/=]+$/;
 const IMG_MAX = 600000;
 const IMG_COOLDOWN = 10000;
 let lastSnap = 0;
-function snapToChat() {
-  const v = mainVideo();
+async function snapToChat() {
+  const v = await shotVideo();
   if (!v || !v.videoWidth) { toast('Még nincs kép.'); return; }
   const wait = IMG_COOLDOWN - (Date.now() - lastSnap);
   if (wait > 0) { toast(`Várj még ${Math.ceil(wait / 1000)} mp-et a következő képig.`); return; }
@@ -3515,27 +3799,30 @@ function stopDelayPipe() {
 }
 async function pickDelayCodec(w, h, fps, bitrate) {
   const cands = ['avc1.640034', 'avc1.640033', 'avc1.640028', 'vp09.00.40.08', 'vp8'];
-  for (const codec of cands) {
-    const cfg = { codec, width: w, height: h, bitrate, framerate: fps, hardwareAcceleration: 'prefer-hardware', latencyMode: 'realtime' };
-    if (codec.startsWith('avc1')) cfg.avc = { format: 'annexb' };
-    try {
-      const r = await VideoEncoder.isConfigSupported(cfg);
-      const d = await VideoDecoder.isConfigSupported({ codec, hardwareAcceleration: 'prefer-hardware' });
-      if (r.supported && d.supported) return cfg;
-    } catch {}
+  // először videókártyával; ha úgy semmi nem megy (pl. nagyon kicsi kép), bármivel
+  for (const hw of ['prefer-hardware', 'no-preference']) {
+    for (const codec of cands) {
+      const cfg = { codec, width: w, height: h, bitrate, framerate: fps, hardwareAcceleration: hw, latencyMode: 'realtime' };
+      if (codec.startsWith('avc1')) cfg.avc = { format: 'annexb' };
+      try {
+        const r = await VideoEncoder.isConfigSupported(cfg);
+        const d = await VideoDecoder.isConfigSupported({ codec, hardwareAcceleration: hw });
+        if (r.supported && d.supported) return cfg;
+      } catch {}
+    }
   }
   return null;
 }
 // pontos ütemező: a háttérben lévő lapon a setInterval lelassul, egy Workerben nem
-let tickWorker = null;
-function getTicker() {
-  if (!tickWorker) {
-    const src = 'let t=null;onmessage=(e)=>{clearInterval(t);if(e.data>0)t=setInterval(()=>postMessage(0),e.data);};';
-    tickWorker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
-  }
-  return tickWorker;
+function makeTicker(fn, ms) {
+  const url = URL.createObjectURL(new Blob([`setInterval(()=>postMessage(0),${ms});`], { type: 'text/javascript' }));
+  const w = new Worker(url);
+  URL.revokeObjectURL(url);
+  w.onmessage = fn;
+  return w;
 }
-function makeDelayPipe(src, sec, onReady) {
+function makeDelayPipe(src, sec, onReady, o = {}) {
+  const fps = o.fps || host.fps;
   const gen = new MediaStreamTrackGenerator({ kind: 'video' });
   const writer = gen.writable.getWriter();
   let reader = new MediaStreamTrackProcessor({ track: src }).readable.getReader();
@@ -3547,7 +3834,7 @@ function makeDelayPipe(src, sec, onReady) {
   let n = 0;
   let needKey = true;
   let ready = false;
-  const bitrate = Math.round(delayBitrate(sec) * 1e6);
+  const bitrate = o.bitrate || Math.round(delayBitrate(sec) * 1e6);
   const release = () => {
     if (stopped || !dec) return;
     const now = performance.now();
@@ -3557,12 +3844,10 @@ function makeDelayPipe(src, sec, onReady) {
       try { dec.decode(chunk); } catch (e) { console.warn('késleltetés dekód:', e); needKey = true; }
     }
   };
-  const ticker = getTicker();
-  ticker.onmessage = release;
-  ticker.postMessage(15);
+  const ticker = makeTicker(release, 15);
   function stop() {
     stopped = true;
-    ticker.postMessage(0);
+    ticker.terminate();
     try { reader.cancel(); } catch {}
     try { if (enc && enc.state !== 'closed') enc.close(); } catch {}
     try { if (dec && dec.state !== 'closed') dec.close(); } catch {}
@@ -3596,9 +3881,10 @@ function makeDelayPipe(src, sec, onReady) {
       if (!enc) {
         const w = frame.displayWidth - (frame.displayWidth % 2);
         const h = frame.displayHeight - (frame.displayHeight % 2);
-        cfg = await pickDelayCodec(w, h, host.fps, bitrate);
+        cfg = await pickDelayCodec(w, h, fps, bitrate);
         if (!cfg || stopped) {
           frame.close();
+          if (!cfg && o.onFail) { stop(); o.onFail(); return; }
           if (!cfg) { toast('A késleltetéshez nincs megfelelő kódoló ebben a böngészőben.'); stop(); setTimeout(() => { $('#delaySel').value = '0'; startDelay(0); }, 0); }
           return;
         }
@@ -3610,7 +3896,7 @@ function makeDelayPipe(src, sec, onReady) {
           },
           error: (e) => console.warn('késleltetés dekóder:', e),
         });
-        dec.configure({ codec: cfg.codec, hardwareAcceleration: 'prefer-hardware', optimizeForLatency: true });
+        dec.configure({ codec: cfg.codec, hardwareAcceleration: cfg.hardwareAcceleration, optimizeForLatency: true });
         enc = new VideoEncoder({
           output: (chunk) => buf.push({ chunk, due: performance.now() + sec * 1000 }),
           error: (e) => console.warn('késleltetés kódoló:', e),
@@ -3618,7 +3904,7 @@ function makeDelayPipe(src, sec, onReady) {
         enc.configure(cfg);
       }
       if (enc.state !== 'configured' || enc.encodeQueueSize > 4) { frame.close(); continue; }
-      try { enc.encode(frame, { keyFrame: n % Math.max(30, host.fps * 2) === 0 }); } catch (e) { console.warn(e); }
+      try { enc.encode(frame, { keyFrame: n % Math.max(30, fps * 2) === 0 }); } catch (e) { console.warn(e); }
       n++;
       frame.close();
       release();
@@ -3636,6 +3922,7 @@ function startDelay(sec) {
   }
   setAudioDelay(delay.sec);
   if (!host.stream) return;
+  if (host.cam) refreshCamOut();
   if (!delay.sec) { swapAll(); updateDelayInfo(); return; }
   delay.startedAt = Date.now();
   delay.warm = makeCardTrack('⏳ Késleltetett stream', () => {
@@ -3664,7 +3951,7 @@ function delayBitrate(sec) {
   if (sec > 60) return 10;
   return Math.min(25, Math.max(6, host.bitrate * 1.3));
 }
-function delayMemMB(sec) { return Math.round((delayBitrate(sec) * sec) / 8 + (sec * 192) / 1000); }
+function delayMemMB(sec) { return Math.round(((delayBitrate(sec) + (host.cam ? CAM_DELAY_MBPS : 0)) * sec) / 8 + (sec * 192) / 1000); }
 function fmtDelay(sec) { return sec >= 60 ? (sec % 60 ? `${Math.floor(sec / 60)} perc ${sec % 60} mp` : `${sec / 60} perc`) : `${sec} mp`; }
 // hang-késleltető: Int16 gyűrűpuffer (48 kHz sztereó: kb. 11,5 MB / perc)
 const DELAY_WORKLET = `
@@ -3970,18 +4257,20 @@ async function netTest() {
 $('#netTestBtn').addEventListener('click', netTest);
 
 // ---------- CHAT ----------
+function hostSay(text) {
+  if (text.startsWith('/')) { runCommand('🎥 ' + host.name, text, (t) => addChat(null, t)); return; }
+  host.sum.msgs++;
+  addChat(host.name, text, { host: true, self: true });
+  broadcast({ type: 'chat', name: host.name, text, from: 'host', host: true });
+}
 $('#chatForm').addEventListener('submit', (e) => {
   e.preventDefault();
   const input = $('#chatInput');
   const text = input.value.trim().slice(0, 300);
   if (!text) return;
   input.value = '';
-  if (host.stream && text.startsWith('/')) {
-    runCommand('🎥 ' + host.name, text, (t) => addChat(null, t));
-  } else if (host.stream) {
-    host.sum.msgs++;
-    addChat(host.name, text, { host: true, self: true });
-    broadcast({ type: 'chat', name: host.name, text, from: 'host', host: true });
+  if (host.stream) {
+    hostSay(text);
   } else if (viewer.conn && viewer.conn.open) {
     const wait = viewer.slow * 1000 - (Date.now() - (viewer.lastSent || 0));
     if (viewer.slow && wait > 0) {
@@ -4000,8 +4289,9 @@ window.addEventListener('beforeunload', () => {
   if (viewer.conn && viewer.conn.open) viewer.leaving = true;
 });
 
-// ---------- TELEFON MINT KAMERA (a telefonon futó lap: ?cam=kód#k=kulcs) ----------
-const pcam = { code: '', key: '', peer: null, conn: null, call: null, stream: null, facing: 'user', on: false, retry: null, lock: null };
+// ---------- TELEFON: KAMERA ÉS TÁVIRÁNYÍTÓ (a telefonon futó lap: ?cam=kód#k=kulcs) ----------
+// link: a lap kapcsolódni akar a géphez; on: a telefon kamerája be van kapcsolva; ok: a gép elfogadta a kapcsolatot
+const pcam = { code: '', key: '', peer: null, conn: null, call: null, stream: null, facing: 'user', link: false, on: false, ok: false, retry: null, lock: null, state: null };
 function pcamStatus(text, live) {
   $('#pcamStatus').textContent = text;
   $('#pcamStatus').classList.toggle('live', !!live);
@@ -4024,7 +4314,7 @@ async function pcamLock() {
   try { if (navigator.wakeLock) pcam.lock = await navigator.wakeLock.request('screen'); } catch {}
 }
 function pcamRetry(text) {
-  if (!pcam.on) return;
+  if (!pcam.link) return;
   pcamStatus(text);
   clearTimeout(pcam.retry);
   pcam.retry = setTimeout(pcamConnect, 4000);
@@ -4032,6 +4322,8 @@ function pcamRetry(text) {
 function pcamHangUp() {
   const { conn, call } = pcam;
   pcam.conn = pcam.call = null;
+  pcam.ok = false;
+  $('#pcamRemote').classList.add('hidden');
   if (call) { try { call.close(); } catch {} }
   if (conn) { try { conn.close(); } catch {} }
 }
@@ -4039,17 +4331,17 @@ function pcamPeer() {
   if (pcam.peer && !pcam.peer.destroyed) return pcam.peer;
   const peer = new Peer({ debug: 1, config: peerConfig(null) });
   pcam.peer = peer;
-  peer.on('open', () => { if (pcam.on && !pcam.conn) pcamConnect(); });
-  peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected && pcam.on) peer.reconnect(); }, 2000); });
+  peer.on('open', () => { if (pcam.link && !pcam.conn) pcamConnect(); });
+  peer.on('disconnected', () => { setTimeout(() => { if (!peer.destroyed && peer.disconnected && pcam.link) peer.reconnect(); }, 2000); });
   peer.on('error', (e) => {
     if (e.type === 'peer-unavailable') { pcamHangUp(); pcamRetry('A stream még nem megy – várok rá…'); }
-    else if (!pcam.call) { pcamHangUp(); pcamRetry('Nincs kapcsolat, újrapróbálom…'); }
+    else if (!pcam.ok) { pcamHangUp(); pcamRetry('Nincs kapcsolat, újrapróbálom…'); }
   });
   return peer;
 }
 function pcamConnect() {
   clearTimeout(pcam.retry);
-  if (!pcam.on) return;
+  if (!pcam.link) return;
   const peer = pcamPeer();
   if (!peer.open) { pcamRetry('Kapcsolódás…'); return; }
   pcamHangUp();
@@ -4057,50 +4349,123 @@ function pcamConnect() {
   const conn = peer.connect(PREFIX + pcam.code, { metadata: { cam: pcam.key }, reliable: true });
   pcam.conn = conn;
   clearTimeout(pcam.retry);
-  pcam.retry = setTimeout(() => { if (pcam.conn === conn && !pcam.call) pcamConnect(); }, 12000);
+  pcam.retry = setTimeout(() => { if (pcam.conn === conn && !pcam.ok) pcamConnect(); }, 12000);
   conn.on('data', (msg) => {
     if (pcam.conn !== conn || !msg) return;
     if (msg.type === 'cam-ok') {
       clearTimeout(pcam.retry);
-      const call = peer.call(PREFIX + pcam.code, pcam.stream, { metadata: { kind: 'phone' } });
-      pcam.call = call;
-      watchPc(call, (pc) => {
-        applySenderParams(pc, { bitrate: 4, fps: 30, hint: 'motion' });
-        pcamStatus('🔴 Adásban vagy – a kamerád megy a streambe', true);
-      });
+      pcam.ok = true;
+      $('#pcamAgain').classList.add('hidden');
+      $('#pcamRemote').classList.remove('hidden');
+      pcamStatus('✅ Csatlakozva a géphez', true);
+      $('#pcamChat').textContent = '';
+      for (const l of msg.lines || []) pcamLine(l);
+      pcamLock();
+      if (pcam.on) pcamCall();
+    } else if (msg.type === 'state') {
+      pcam.state = msg;
+      pcamRender();
+    } else if (msg.type === 'line') {
+      pcamLine(msg.line);
+    } else if (msg.type === 'cam-stop') {
+      pcamStop('📷 A gépen kikapcsolták a kamerát.');
     } else if (msg.type === 'cam-end' && msg.reason === 'wait') {
       pcamHangUp();
       pcamRetry('A stream még nem megy – várok rá…');
     } else if (msg.type === 'cam-end') {
-      pcamStop({ key: 'Ez a link már nem érvényes. Kérj újat a gépen: 📷 Kamera → 📱 Telefon kamerája.', other: 'Egy másik telefon vette át a kamerát.', off: 'A gépen kikapcsolták a kamerát.' }[msg.reason] || 'A kamera leállt.');
+      pcam.link = false;
+      clearTimeout(pcam.retry);
+      pcamStop();
+      pcamHangUp();
+      $('#pcamAgain').classList.toggle('hidden', msg.reason === 'key');
+      $('#pcamStart').classList.add('hidden');
+      pcamStatus(msg.reason === 'other' ? 'Egy másik telefon vette át a kapcsolatot.' : 'Ez a link már nem érvényes. Kérj újat a gépen a 📱 Telefon gombbal.');
     }
   });
   conn.on('close', () => { if (pcam.conn === conn) { pcamHangUp(); pcamRetry('Megszakadt, újracsatlakozom…'); } });
 }
+function pcamCall() {
+  if (!pcam.ok || !pcam.stream) return;
+  const call = pcam.peer.call(PREFIX + pcam.code, pcam.stream, { metadata: { kind: 'phone' } });
+  if (!call) return;
+  pcam.call = call;
+  watchPc(call, (pc) => {
+    applySenderParams(pc, { bitrate: 4, fps: 30, hint: 'motion' });
+    if (pcam.call === call) pcamStatus('🔴 Adásban vagy – a kamerád megy a streambe', true);
+  }, () => {
+    if (pcam.call !== call) return;
+    pcam.call = null;
+    if (pcam.on) setTimeout(pcamCall, 2000);
+  });
+}
+// csak a kamera áll le, a távirányító marad
 function pcamStop(text) {
+  const { call } = pcam;
   pcam.on = false;
-  clearTimeout(pcam.retry);
-  pcamHangUp();
+  pcam.call = null;
+  if (call) { if (pcam.conn && pcam.conn.open) pcam.conn.send({ type: 'cam-off' }); try { call.close(); } catch {} }
   if (pcam.stream) pcam.stream.getTracks().forEach((t) => t.stop());
   pcam.stream = null;
   $('#pcamVideo').srcObject = null;
-  if (pcam.lock) { pcam.lock.release().catch(() => {}); pcam.lock = null; }
+  $('#pcamVideo').classList.add('hidden');
   $('#pcamStart').classList.remove('hidden');
   $('#pcamLive').classList.add('hidden');
-  pcamStatus(text || 'A kamera ki van kapcsolva.');
+  if (text || pcam.ok) pcamStatus(text || '✅ Csatlakozva a géphez', pcam.ok);
 }
 function pcamError(e) {
   return e.name === 'NotAllowedError' ? 'Engedélyezd a kamerát a böngészőben, majd próbáld újra.' : 'A kamera nem indult el: ' + e.name;
 }
+function pcamLine(l) {
+  const box = $('#pcamChat');
+  const low = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+  const d = el('div', null, l.name === null ? 'sys' : 'msg' + (l.host ? ' host' : '') + (l.mention ? ' mention' : ''));
+  if (l.name !== null) d.append(el('b', (l.host ? '🎥 ' : '') + l.name + ': '));
+  d.append(document.createTextNode(l.text));
+  box.append(d);
+  while (box.children.length > 100) box.firstChild.remove();
+  if (low) box.scrollTop = box.scrollHeight;
+}
+function pcamRender() {
+  const s = pcam.state;
+  if (!s) return;
+  const slow = s.fps != null && s.fps < s.want * 0.75;
+  $('#pcamInfo').textContent = [s.paused ? '⏸ SZÜNET' : '🔴 ÉLŐ', s.title, fmtDuration(Date.now() - s.startedAt), s.fps != null ? `${s.fps} fps${slow ? ' ⚠' : ''}` : '', s.delay ? `⏳ ${fmtDelay(s.delay)}` : ''].filter(Boolean).join(' · ');
+  $('#pcamViewers').textContent = `👁 ${s.viewers.length}` + (s.viewers.length ? ': ' + s.viewers.join(', ') : ' – még senki nem nézi');
+  $('#rcPause').textContent = s.paused ? '▶ Folytatás' : '⏸ Szünet';
+  $('#rcPause').classList.toggle('paused', s.paused);
+  $('#rcClip').textContent = s.clip ? '🎬 Klip mentése' : '🎬 Klip mód be';
+  $('#rcCam').textContent = s.cam ? '📷 Kamera ki' : '💻 Webkamera be';
+}
+setInterval(() => { if (pcam.ok) pcamRender(); }, 1000);
+function pcamCmd(c, extra) {
+  if (pcam.conn && pcam.conn.open) pcam.conn.send({ type: 'cmd', c, ...extra });
+}
+$('#rcPause').addEventListener('click', () => pcam.state && pcamCmd('pause', { on: !pcam.state.paused }));
+$('#rcClip').addEventListener('click', () => pcamCmd('clip'));
+$('#rcCam').addEventListener('click', () => pcam.state && pcamCmd(pcam.state.cam ? 'cam-off' : 'webcam'));
+$('#rcForm').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const text = $('#rcInput').value.trim();
+  if (!text || !pcam.conn || !pcam.conn.open) return;
+  pcam.conn.send({ type: 'say', text });
+  $('#rcInput').value = '';
+});
+$('#pcamAgain').addEventListener('click', () => {
+  $('#pcamAgain').classList.add('hidden');
+  $('#pcamStart').classList.remove('hidden');
+  pcam.link = true;
+  pcamConnect();
+});
 $('#pcamStart').addEventListener('click', async () => {
   $('#pcamStart').disabled = true;
   try {
     await pcamOpen();
     pcam.on = true;
+    $('#pcamVideo').classList.remove('hidden');
     $('#pcamStart').classList.add('hidden');
     $('#pcamLive').classList.remove('hidden');
     pcamLock();
-    pcamConnect();
+    pcamCall();
   } catch (e) {
     pcamStatus(pcamError(e));
   }
@@ -4115,13 +4480,12 @@ $('#pcamFlip').addEventListener('click', async () => {
 });
 // képernyőzár vagy másik app után a telefon elveheti a kamerát: visszatéréskor újranyitjuk
 document.addEventListener('visibilitychange', async () => {
-  if (document.hidden || !pcam.on) return;
+  if (document.hidden || !pcam.link) return;
   pcamLock();
+  if (!pcam.on) return;
   const t = pcam.stream && pcam.stream.getVideoTracks()[0];
   if (!t || t.readyState === 'ended') { try { await pcamOpen(); } catch (e) { pcamStop(pcamError(e)); } }
 });
-// álló telefonnál a kis ablak is álló legyen (a nézőknél is)
-$('#camPip').addEventListener('resize', (e) => e.target.classList.toggle('portrait', e.target.videoHeight > e.target.videoWidth));
 
 // ---------- indulás ----------
 $('#streamTitle').value = localStorage.getItem('hl-title') || '';
@@ -4136,6 +4500,8 @@ if (camCode) {
   pcam.code = camCode;
   pcam.key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
   show('phoneCam');
+  pcam.link = true;
+  pcamConnect();
 } else if (room) {
   viewer.code = room.toLowerCase().replace(/[^a-z0-9]/g, '');
   viewer.inv = (params.get('inv') || '').replace(/[^a-z0-9]/gi, '').slice(0, 32);

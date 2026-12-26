@@ -221,7 +221,7 @@
       <summary>🧰 Stream közbeni funkciók</summary>
       <dl class="glossary">
         <dt>📷 Kamera</dt>
-        <dd>A webkamerád kis ablakban látszik a kép bal alsó sarkában. Külön megy a fő képtől (kb. 1,5 Mbps nézőnként), a nézők el is rejthetik.</dd>
+        <dd>A webkamerád vagy a telefonod kamerája kis ablakban látszik a képen. Külön megy a fő képtől (kb. 1,5 Mbps nézőnként), a nézők el is rejthetik.</dd>
         <dt>⏺ Felvétel</dt>
         <dd>A streamet elmenti a saját gépedre (MP4, ha a böngésző tudja, különben WebM). Ha a böngésző engedi, egyből fájlba ír, így órás felvételnél sem telik meg a memória. A kamera nem kerül bele, csak a fő kép és a hang.</dd>
         <dt>📸 Képernyőkép</dt>
@@ -290,8 +290,14 @@
         <dd>A kezdőlapon stream előtt megmérheted a feltöltésedet, és megmutatja, melyik bitrátánál hány néző fér bele.</dd>
         <dt>🏁 Alacsony késés · 🎚 Kiegyenlítés · 🌗 Kép (nézőknél)</dt>
         <dd><b>🏁 Alacsony késés</b>: a lehető legkisebb pufferrel játssza le a streamet (kicsit akadozóbb lehet). <b>🎚 Kiegyenlítés</b>: a halk részeket felhúzza, a hangosakat (robbanás, kiabálás) lefogja. <b>🌗 Kép</b>: fényerő, kontraszt, telítettség és élesítés – csak nálad változik, a streamerét nem érinti.</dd>
-        <dt>📱 Telefon mint kamera</dt>
-        <dd>Stream közben <b>📷 Kamera → 📱 Telefon kamerája</b>, olvasd be a QR kódot a telefonoddal, és nyomd meg a <b>Kamera indítása</b> gombot. A telefon képe kis ablakban megy a stream mellett, a játékot továbbra is a gépről streameled. Hang nem megy a telefonról. Ha a gép és a telefon ugyanazon a wifin van, általában a legsimább. A ⏳ késleltetés a kamerára nem vonatkozik, az élőben megy.</dd>
+        <dt>📱 Telefon: kamera és távirányító</dt>
+        <dd>Stream közben nyomd meg a <b>📱 Telefon</b> gombot, és olvasd be a QR kódot. A telefonon látod a chatet, a nézőket és a felvétel FPS-ét, írhatsz a chatbe, és egy gombbal megy a szünet, a klip mentése (a gépedre) és a kamera ki/be. A <b>Telefon kamerájának indítása</b> gombbal a telefon képe is bekerül a streambe, kis ablakban. Hang nem megy a telefonról. A linket ne add ki, mert aki megnyitja, irányíthatja a streamedet; a <b>🎲 Új link</b> érvényteleníti a régit.</dd>
+        <dt>📐 Kamera helye</dt>
+        <dd>Bekapcsolt kameránál a <b>📐</b> gombbal választhatsz sarkot, méretet és szögletes vagy kerek formát, vagy húzd odébb egérrel a saját előnézeteden. A nézőknél is oda kerül. Késleltetésnél a kamera is ugyanannyival később látszik, mint a játék.</dd>
+        <dt>🎚 Minőség nézőnként</dt>
+        <dd>A néző a <b>🎚</b> listában kisebb minőséget kérhet (2–25 Mbps), ha akad nála a kép. Ez csak nála változik, és a streamer beállításánál többet nem kaphat.</dd>
+        <dt>🖥 Előnézet ki</dt>
+        <dd>A streamer kikapcsolhatja a saját előnézetét, így a gép nem rajzolja ki feleslegesen a streamet. A nézők ugyanúgy látják.</dd>
         <dt>📱 Telefonon</dt>
         <dd>Nézni telefonról is lehet: a kép felül, alatta a chat. Streamelni csak számítógépről lehet, mert a telefonos böngészők nem tudnak képernyőt megosztani.</dd>
       </dl>
@@ -325,7 +331,7 @@
         <dt>Laggol a saját képed is?</dt>
         <dd>Akkor nem a net a hibás, hanem a képernyőfelvétel. Nézd meg a statisztikában a <b>felvétel … fps</b> értéket játék közben: ha jóval a kért alatt van, korlátozd a játék FPS-ét, vagy a <b>Kép forrása</b> legyen <b>OBS virtuális kamera</b>. Álló képnél az alacsony érték normális.</dd>
         <dt>Statisztika stream közben</dt>
-        <dd>A <b>felvétel</b> a ténylegesen felvett FPS, a <b>ms/kép</b> pedig egy képkocka kódolási ideje. Bal felül minden nézőnél látszik a felbontás, az FPS, a Mbps és a codec. <b>HW</b> = videókártya kódol (jó), <b>SW</b> = processzor. Ha <b>⚠ limit: processzor</b> látszik, válts H.264-re vagy vedd le a felbontást. Ha <b>⚠ limit: sávszélesség</b>, vegyél le a bitrátából.</dd>
+        <dd>A <b>felvétel</b> a ténylegesen felvett FPS, a <b>ms/kép</b> pedig egy képkocka kódolási ideje. Bal felül minden nézőnél látszik a felbontás, az FPS, a Mbps és a codec. <b>HW</b> = videókártya kódol (jó), <b>SW</b> = processzor. Ha <b>⚠ limit: processzor</b> látszik, válts H.264-re vagy vedd le a felbontást. Ha <b>⚠ limit: sávszélesség</b>, vegyél le a bitrátából. Ha <b>eléri a beállított bitrátát</b>, a kapcsolat bírja, és magasabb bitrátával szebb lenne a kép.</dd>
       </dl>
     </details>
 
@@ -351,17 +357,29 @@
     <button id="joinBtn" class="primary">Belépés</button>
   </section>
 
-  <!-- Telefon mint kamera -->
+  <!-- Telefon: kamera és távirányító -->
   <section id="phoneCam" class="panel narrow hidden">
-    <h2>📱 Telefon mint kamera</h2>
-    <video id="pcamVideo" class="pcamVideo" autoplay playsinline muted></video>
-    <div id="pcamStatus" class="pcamStatus" role="status">Nyomd meg a gombot, és engedélyezd a kamerát.</div>
-    <button id="pcamStart" class="primary">Kamera indítása</button>
+    <h2>📱 Távirányító és kamera</h2>
+    <div id="pcamStatus" class="pcamStatus" role="status">Kapcsolódás…</div>
+    <button id="pcamAgain" class="primary hidden">Kapcsolódás újra</button>
+    <div id="pcamRemote" class="hidden">
+      <div id="pcamInfo" class="pcamInfo"></div>
+      <div id="pcamViewers" class="hint"></div>
+      <div class="camPick">
+        <button id="rcPause">⏸ Szünet</button>
+        <button id="rcClip">🎬 Klip</button>
+        <button id="rcCam">📷 Kamera</button>
+      </div>
+      <div id="pcamChat" class="chat pcamChat"></div>
+      <form id="rcForm" class="row"><input id="rcInput" maxlength="300" placeholder="Írj a chatbe…" autocomplete="off"><button>Küld</button></form>
+    </div>
+    <video id="pcamVideo" class="pcamVideo hidden" autoplay playsinline muted></video>
+    <button id="pcamStart">📷 Telefon kamerájának indítása</button>
     <div id="pcamLive" class="camPick hidden">
       <button id="pcamFlip">🔄 Elő- / hátlapi kamera</button>
-      <button id="pcamStop">⏹ Leállítás</button>
+      <button id="pcamStop">⏹ Kamera leállítása</button>
     </div>
-    <p class="hint">Hang nem megy ki a telefonról. Hagyd nyitva ezt a lapot, és ne zárd le a képernyőt, különben megáll a kép. Vízszintesen tartva szélesebb a kép.</p>
+    <p class="hint">Hang nem megy ki a telefonról. Ha megy a kamera, hagyd nyitva ezt a lapot, és ne zárd le a képernyőt. Vízszintesen tartva szélesebb a kép.</p>
   </section>
 
   <!-- Stream nézet (közös) -->
@@ -418,6 +436,9 @@
           <button id="autoQBtn" title="Automatikus minőség: ha a nézőknél akad a kép, magától lejjebb veszi a bitrátát, ha javul, visszaemeli">📶 Auto</button>
           <span id="outVolBox" class="outVol" title="Mennyire hangosan halljak a nézők a játék/rendszer hangját (kattints a %-ra: vissza 100%-ra)">🎵<input type="range" id="outVol" min="0" max="200" step="5" value="100"><span id="outVolLabel" class="volLabel">100%</span></span>
           <button id="camBtn" title="Webkamera vagy a telefonod kamerája kis ablakban a kép sarkában">📷 Kamera</button>
+          <button id="camLookBtn" class="hidden" title="A kamera ablak helye, mérete, formája">📐</button>
+          <button id="phoneBtn" title="Telefon távirányítónak: chat, nézők, szünet, klip, kamera">📱 Telefon</button>
+          <button id="previewBtn" title="A saját előnézet ki/be: kikapcsolva kevésbé terheli a videókártyát, a nézők ugyanúgy látják a streamet">🖥 Előnézet ki</button>
           <button id="pauseBtn" title="Szünet: a nézők a „Mindjárt jövök” képet látják, hang nincs (B)">⏸ Szünet</button>
           <button id="recBtn" title="Felvétel a saját gépedre">⏺ Felvétel</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
@@ -437,6 +458,16 @@
           <button class="snapBtn" title="A mostani képkocka elküldése a chatbe („nézd ezt!”)">🖼 Chatbe</button>
           <button class="clipBtn" title="Klip: a legutóbbi kb. 30 mp mentése (C)">🎬 Klip</button><button class="clipOff hidden" title="Klip mód kikapcsolása">✕</button>
           <button id="camHideBtn" class="hidden" title="A streamer kamerájának elrejtése">📷 Kamera elrejtése</button>
+          <label title="Ha akad a kép vagy lassú a neted, kérj kisebb minőséget – csak nálad változik">🎚
+            <select id="wantSel">
+              <option value="0">Legjobb minőség</option>
+              <option value="25">max. 25 Mbps</option>
+              <option value="15">max. 15 Mbps</option>
+              <option value="8">max. 8 Mbps</option>
+              <option value="4">max. 4 Mbps</option>
+              <option value="2">max. 2 Mbps</option>
+            </select>
+          </label>
           <button id="lowLatBtn" title="A kép a lehető leghamarabb jelenik meg (néha kimaradhat egy-egy képkocka)">🏁 Alacsony késés</button>
           <button id="compBtn" title="A halk részek (beszéd) hangosabbak, a hangos részek (robbanás) halkabbak">🎚 Kiegyenlítés</button>
           <button id="vfxBtn" title="Fényerő, kontraszt, telítettség, élesítés – csak nálad">🌗 Kép</button>
